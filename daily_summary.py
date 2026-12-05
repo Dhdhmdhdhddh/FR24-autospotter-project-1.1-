@@ -1,84 +1,79 @@
 """
 FR24 Daily Summary
-Reads daily_log.json and posts a summary to the summary webhook.
-Triggered once a day at midnight UTC.
+Reads daily_log.json (and squawk_log.json) and posts a summary to the summary webhook.
+Triggered once a day at midnight UTC and summarises the previous UTC day.
+Set SUMMARY_DATE=YYYY-MM-DD to summarise a different day (e.g. today, on a manual run).
 """
 
 import os
 import json
 import logging
-import requests
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+from aircraft_names import get_aircraft_name
+from discord_utils import send_discord
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
 DISCORD_WEBHOOK_SUMMARY = os.environ.get("DISCORD_WEBHOOK_SUMMARY", "")
 DAILY_LOG_FILE          = "daily_log.json"
-
-AIRCRAFT_NAMES = {
-    "B741": "Boeing 747-100", "B742": "Boeing 747-200", "B74S": "Boeing 747SP",
-    "B732": "Boeing 737-200", "B733": "Boeing 737-300", "B734": "Boeing 737-400",
-    "B735": "Boeing 737-500", "B717": "Boeing 717",
-    "B722": "Boeing 727-200", "B703": "Boeing 707-300",
-    "B52": "B-52 Stratofortress", "B2": "B-2 Spirit", "B1": "B-1 Lancer",
-    "DC3": "Douglas DC-3", "DC10": "DC-10",
-    "MD11": "MD-11", "MD81": "MD-81", "MD82": "MD-82", "MD83": "MD-83",
-    "A124": "An-124 Ruslan", "AN12": "An-12", "AN26": "An-26",
-    "IL62": "Il-62", "IL76": "Il-76",
-    "T154": "Tu-154", "T134": "Tu-134",
-    "L101": "L-1011 TriStar", "L188": "L-188 Electra",
-    "F22": "F-22 Raptor", "F35": "F-35 Lightning II",
-    "F16": "F-16 Falcon", "F15": "F-15 Eagle", "F18": "F/A-18 Hornet",
-    "P3": "P-3 Orion", "U2": "U-2", "V22": "V-22 Osprey",
-    "VC25": "VC-25 (Air Force One)", "E4": "E-4B Nightwatch",
-    "E3": "E-3 Sentry", "E6": "E-6 Mercury",
-    "WB57": "WB-57", "CONC": "Concorde", "KFIR": "IAI Kfir",
-    "F100": "Fokker 100", "F70": "Fokker 70",
-}
+SQUAWK_LOG_FILE         = "squawk_log.json"
 
 
-def send_discord(embed):
-    if not DISCORD_WEBHOOK_SUMMARY:
-        return
+def target_date():
+    override = (os.environ.get("SUMMARY_DATE") or "").strip()
+    if override:
+        return override
+    return (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def load_json(path):
     try:
-        r = requests.post(DISCORD_WEBHOOK_SUMMARY, json={"embeds": [embed]}, timeout=10)
-        if r.status_code not in (200, 204):
-            log.error(f"Discord error {r.status_code}: {r.text}")
-    except Exception as e:
-        log.error(f"Discord send failed: {e}")
+        with open(path, "r") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def footer():
+    return {"text": f"FR24 Monitor • Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"}
 
 
 def main():
-    log.info("Daily summary starting...")
+    date = target_date()
+    log.info(f"Daily summary starting for {date}...")
 
-    try:
-        with open(DAILY_LOG_FILE, "r") as f:
-            data = json.load(f)
-    except Exception:
-        log.warning("No daily log found.")
-        send_discord({
-            "title": "📅 Daily Summary",
-            "description": "No flight data was recorded today.",
-            "color": 0x95A5A6,
-            "footer": {"text": f"FR24 Monitor • {datetime.now(timezone.utc).strftime('%Y-%m-%d')}"},
+    data = load_json(DAILY_LOG_FILE)
+    if not data or data.get("date") != date:
+        found = data.get("date") if data else "nothing"
+        log.warning(f"No daily log for {date} (log file holds {found}).")
+        send_discord(DISCORD_WEBHOOK_SUMMARY, embed={
+            "title": f"⚠️ Daily Summary — {date}",
+            "description": (
+                f"No flight data was recorded for **{date}**.\n"
+                "The monitor probably didn't run that day, or its runs failed to save. "
+                "Check the FR24 Monitor workflow runs on GitHub."
+            ),
+            "color": 0xE67E22,
+            "footer": footer(),
         })
         return
 
-    date         = data.get("date", "Unknown")
-    total        = data.get("total", 0)
-    rare         = data.get("rare", 0)
-    squawk       = data.get("squawk", 0)
-    filtered     = data.get("filtered", 0)
-    types        = data.get("types", {})
+    total    = data.get("total", 0)
+    rare     = data.get("rare", 0)
+    filtered = data.get("filtered", 0)
+    types    = data.get("types", {})
 
-    # Top 10 aircraft types spotted today
+    # Emergencies seen by either scanner, each flight counted once
+    squawk_ids = set(data.get("squawk_ids", []))
+    squawk_log = load_json(SQUAWK_LOG_FILE) or {}
+    squawk_ids |= set(squawk_log.get(date, []))
+    squawk = len(squawk_ids) if squawk_ids else data.get("squawk", 0)
+
+    # Top 10 aircraft types spotted that day
     top_types = sorted(types.items(), key=lambda x: x[1], reverse=True)[:10]
-    type_lines = []
-    for code, count in top_types:
-        name = AIRCRAFT_NAMES.get(code.upper(), code)
-        type_lines.append(f"`{code}` {name} — **{count}**")
-
+    type_lines = [f"`{code}` {get_aircraft_name(code)} — **{count}**" for code, count in top_types]
     type_str = "\n".join(type_lines) if type_lines else "No data"
 
     embed = {
@@ -89,12 +84,12 @@ def main():
             {"name": "🚨 Rare Detections",        "value": str(rare),     "inline": True},
             {"name": "⚠️ Squawk Alerts",          "value": str(squawk),   "inline": True},
             {"name": "📁 Filtered Flights",        "value": str(filtered), "inline": True},
-            {"name": "🏆 Top Aircraft Types Today", "value": type_str,    "inline": False},
+            {"name": "🏆 Top Aircraft Types",      "value": type_str,      "inline": False},
         ],
-        "footer": {"text": f"FR24 Monitor • Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"},
+        "footer": footer(),
     }
 
-    send_discord(embed)
+    send_discord(DISCORD_WEBHOOK_SUMMARY, embed=embed)
     log.info("Daily summary sent.")
 
 

@@ -13,6 +13,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from FlightRadarAPI import FlightRadar24API
 
+from aircraft_names import get_aircraft_name
+from discord_utils import send_discord
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
@@ -48,7 +51,7 @@ WATCHLIST_TYPES = [
     "VT23", "WHK2", "VC10",
     "V22", "U2",
     "TRID", "T45", "T204", "T2", "T154", "T134",
-    "SLCH", "SHIP", "733",
+    "SLCH", "SHIP",
     "BTB2", "RFAL", "CORS",
     "E6", "E3", "E4", "E8", "VC25",
     "F27", "F28", "F100", "F70",
@@ -79,48 +82,6 @@ EXCLUDED_COMBOS = [
 # ─────────────────────────────────────────────────────────────
 # LOOKUP TABLES
 # ─────────────────────────────────────────────────────────────
-
-AIRCRAFT_NAMES = {
-    "B741": "Boeing 747-100", "B742": "Boeing 747-200", "B743": "Boeing 747-300",
-    "B744": "Boeing 747-400", "B74S": "Boeing 747SP", "B748": "Boeing 747-8",
-    "B732": "Boeing 737-200", "B733": "Boeing 737-300", "B734": "Boeing 737-400",
-    "B735": "Boeing 737-500", "B736": "Boeing 737-600", "B717": "Boeing 717",
-    "B722": "Boeing 727-200", "B703": "Boeing 707-300", "B720": "Boeing 720",
-    "B779": "Boeing 777-9", "B52": "Boeing B-52 Stratofortress", "B1": "Rockwell B-1 Lancer",
-    "B2": "Northrop Grumman B-2 Spirit",
-    "DC3": "Douglas DC-3", "DC4": "Douglas DC-4", "DC6": "Douglas DC-6",
-    "DC7": "Douglas DC-7", "DC10": "McDonnell Douglas DC-10",
-    "DC9": "McDonnell Douglas DC-9", "DC87": "Douglas DC-8-70", "DC91": "Douglas DC-9-10",
-    "MD11": "McDonnell Douglas MD-11", "MD81": "McDonnell Douglas MD-81",
-    "MD82": "McDonnell Douglas MD-82", "MD83": "McDonnell Douglas MD-83",
-    "MD87": "McDonnell Douglas MD-87", "MD88": "McDonnell Douglas MD-88",
-    "MD90": "McDonnell Douglas MD-90", "MD10": "McDonnell Douglas MD-10",
-    "A124": "Antonov An-124 Ruslan", "A148": "Antonov An-148",
-    "A310": "Airbus A310", "A3ST": "Airbus A300-600ST Beluga",
-    "AN12": "Antonov An-12", "AN22": "Antonov An-22 Antei",
-    "AN26": "Antonov An-26", "AN30": "Antonov An-30",
-    "AN32": "Antonov An-32", "AN72": "Antonov An-72", "AN74": "Antonov An-74",
-    "IL62": "Ilyushin Il-62", "IL76": "Ilyushin Il-76", "IL18": "Ilyushin Il-18",
-    "T154": "Tupolev Tu-154", "T134": "Tupolev Tu-134",
-    "YK42": "Yakovlev Yak-42", "YK40": "Yakovlev Yak-40", "YK50": "Yakovlev Yak-50",
-    "L101": "Lockheed L-1011 TriStar", "L188": "Lockheed L-188 Electra",
-    "L410": "Let L-410 Turbolet",
-    "F22": "Lockheed Martin F-22 Raptor", "F35": "Lockheed Martin F-35 Lightning II",
-    "F16": "General Dynamics F-16 Fighting Falcon", "F15": "McDonnell Douglas F-15 Eagle",
-    "F18": "McDonnell Douglas F/A-18 Hornet", "F14": "Grumman F-14 Tomcat",
-    "F104": "Lockheed F-104 Starfighter",
-    "P3": "Lockheed P-3 Orion", "U2": "Lockheed U-2",
-    "V22": "Bell Boeing V-22 Osprey", "VC25": "Boeing VC-25 (Air Force One)",
-    "E6": "Boeing E-6 Mercury", "E3": "Boeing E-3 Sentry (AWACS)",
-    "E4": "Boeing E-4B Nightwatch", "E8": "Boeing E-8 JSTARS",
-    "WB57": "Martin WB-57", "VC10": "Vickers VC10",
-    "CONC": "Aerospatiale/BAC Concorde", "BSCA": "Aerospatiale/BAC Concorde",
-    "F100": "Fokker 100", "F70": "Fokker 70",
-    "F27": "Fokker 27 Friendship", "F28": "Fokker 28 Fellowship",
-    "D328": "Dornier 328", "TRID": "Hawker Siddeley Trident",
-    "NIM": "Hawker Siddeley Nimrod", "SGUP": "Airbus Super Guppy",
-    "VT23": "Vought F4U Corsair", "KFIR": "IAI Kfir",
-}
 
 AIRLINE_NAMES = {
     "IGY": "NASA", "DAL": "Delta Air Lines", "AAL": "American Airlines",
@@ -167,23 +128,32 @@ def get_sighting_status(reg, seen_aircraft):
         last_dt  = datetime.fromisoformat(last)
         days_ago = (datetime.now(timezone.utc) - last_dt).days
         if days_ago == 0:
-            return f"👀 Seen earlier today ({count} total sightings)"
+            return f"👀 Seen in the past 24 hours ({count} total sightings)"
+        if days_ago == 1:
+            return f"🔄 Last seen 1 day ago ({count} total sightings)"
         return f"🔄 Last seen {days_ago} days ago ({count} total sightings)"
     except Exception:
         return f"🔄 Seen before ({count} total sightings)"
 
 
 def update_seen_aircraft(seen_aircraft, flights):
+    """Update last_seen every scan, but only bump count once per flight
+    (a new FR24 flight ID), not once per scan the flight appears in."""
     now = datetime.now(timezone.utc).isoformat()
     for flight in flights:
         reg = (getattr(flight, "registration", "") or "").upper()
         if not reg or reg == "N/A":
             continue
+        fid = getattr(flight, "id", None)
         if reg not in seen_aircraft:
-            seen_aircraft[reg] = {"first_seen": now, "last_seen": now, "count": 1}
+            seen_aircraft[reg] = {"first_seen": now, "last_seen": now, "count": 1,
+                                  "last_flight_id": fid}
         else:
-            seen_aircraft[reg]["last_seen"] = now
-            seen_aircraft[reg]["count"] += 1
+            entry = seen_aircraft[reg]
+            entry["last_seen"] = now
+            if not fid or entry.get("last_flight_id") != fid:
+                entry["count"] += 1
+                entry["last_flight_id"] = fid
     return seen_aircraft
 
 
@@ -207,14 +177,33 @@ def save_daily_log(log_data):
         log.warning(f"Could not save daily log: {e}")
 
 
-def update_daily_log(log_data, matched, filtered, rare_count, squawk_count):
-    log_data["total"]    += len(matched)
-    log_data["rare"]     += rare_count
-    log_data["squawk"]   += squawk_count
-    log_data["filtered"] += len(filtered)
-    for flight in matched:
+def update_daily_log(log_data, matched, filtered):
+    """Count each flight once per day (by FR24 flight ID), however many scans it shows up in."""
+    counted = set(log_data.get("flight_ids", []))
+    squawk_ids = set(log_data.get("squawk_ids", []))
+    filtered_objs = {id(f) for f in filtered}
+
+    for flight in matched + filtered:
+        fid = getattr(flight, "id", None)
+        # Squawks are tracked separately so a flight that starts squawking later still counts
+        if (getattr(flight, "squawk", "") or "") in SQUAWK_WATCH and fid:
+            squawk_ids.add(fid)
+        if fid and fid in counted:
+            continue
+        if fid:
+            counted.add(fid)
+        if id(flight) in filtered_objs:
+            log_data["filtered"] += 1
+            continue
+        log_data["total"] += 1
+        if get_detection_reason(flight) == "rare":
+            log_data["rare"] += 1
         ftype = (getattr(flight, "aircraft_code", "") or "N/A").upper()
         log_data["types"][ftype] = log_data["types"].get(ftype, 0) + 1
+
+    log_data["flight_ids"] = sorted(counted)
+    log_data["squawk_ids"] = sorted(squawk_ids)
+    log_data["squawk"] = len(squawk_ids)
     return log_data
 
 # ─────────────────────────────────────────────────────────────
@@ -241,66 +230,47 @@ def patch_fr24_headers(fr24):
 
 
 def fetch_flights():
+    """Returns (fr24, flights, failed_queries, total_queries).
+    flights is None if FR24 couldn't be reached at all (every query failed)."""
     try:
         fr24 = FlightRadar24API()
         patch_fr24_headers(fr24)
-
-        seen_ids    = set()
-        all_flights = []
-
-        for ftype in WATCHLIST_TYPES:
-            try:
-                flights = fr24.get_flights(aircraft_type=ftype)
-                new = 0
-                for f in flights:
-                    fid = getattr(f, "id", None)
-                    if fid and fid not in seen_ids:
-                        seen_ids.add(fid)
-                        all_flights.append(f)
-                        new += 1
-                if flights:
-                    log.info(f"Type {ftype}: {len(flights)} flights, {new} new")
-                time.sleep(0.3)
-            except Exception as e:
-                log.warning(f"Type {ftype} failed: {e}")
-
-        for reg in WATCHLIST_REGS:
-            try:
-                flights = fr24.get_flights(registration=reg)
-                new = 0
-                for f in flights:
-                    fid = getattr(f, "id", None)
-                    if fid and fid not in seen_ids:
-                        seen_ids.add(fid)
-                        all_flights.append(f)
-                        new += 1
-                if flights:
-                    log.info(f"Reg {reg}: {len(flights)} flights, {new} new")
-                time.sleep(0.3)
-            except Exception as e:
-                log.warning(f"Reg {reg} failed: {e}")
-
-        for airline in WATCHLIST_AIRLINES:
-            try:
-                flights = fr24.get_flights(airline=airline)
-                new = 0
-                for f in flights:
-                    fid = getattr(f, "id", None)
-                    if fid and fid not in seen_ids:
-                        seen_ids.add(fid)
-                        all_flights.append(f)
-                        new += 1
-                if flights:
-                    log.info(f"Airline {airline}: {len(flights)} flights, {new} new")
-                time.sleep(0.3)
-            except Exception as e:
-                log.warning(f"Airline {airline} failed: {e}")
-
-        log.info(f"Fetched {len(all_flights)} total unique flights")
-        return fr24, all_flights
     except Exception as e:
-        log.error(f"Failed to fetch FR24 data: {e}")
-        return None, None
+        log.error(f"Failed to start FR24 client: {e}")
+        return None, None, 0, 0
+
+    queries = (
+        [("Type", "aircraft_type", t) for t in WATCHLIST_TYPES]
+        + [("Reg", "registration", r) for r in WATCHLIST_REGS]
+        + [("Airline", "airline", a) for a in WATCHLIST_AIRLINES]
+    )
+
+    seen_ids    = set()
+    all_flights = []
+    failed      = 0
+
+    for label, param, value in queries:
+        try:
+            flights = fr24.get_flights(**{param: value})
+            new = 0
+            for f in flights:
+                fid = getattr(f, "id", None)
+                if fid and fid not in seen_ids:
+                    seen_ids.add(fid)
+                    all_flights.append(f)
+                    new += 1
+            if flights:
+                log.info(f"{label} {value}: {len(flights)} flights, {new} new")
+        except Exception as e:
+            failed += 1
+            log.warning(f"{label} {value} failed: {e}")
+        time.sleep(0.3)
+
+    log.info(f"Fetched {len(all_flights)} total unique flights ({failed}/{len(queries)} queries failed)")
+    if failed == len(queries):
+        log.error("Every FR24 query failed")
+        return fr24, None, failed, len(queries)
+    return fr24, all_flights, failed, len(queries)
 
 # ─────────────────────────────────────────────────────────────
 # FILTERING
@@ -359,11 +329,6 @@ def matches_watchlist(flight):
 
 def fmt(v):
     return str(v) if v not in [None, "", "None", "N/A"] else "N/A"
-
-
-def get_aircraft_name(icao):
-    icao = (icao or "").upper()
-    return AIRCRAFT_NAMES.get(icao, icao if icao else "N/A")
 
 
 def get_airline_name(icao):
@@ -564,27 +529,6 @@ def build_embed(flight, reason, image_cache=None, seen_aircraft=None):
     return embed
 
 
-def send_discord(webhook_url, content=None, embed=None):
-    if not webhook_url:
-        return
-    payload = {}
-    if content:
-        payload["content"] = content
-    if embed:
-        payload["embeds"] = [embed]
-    try:
-        r = requests.post(webhook_url, json=payload, timeout=10)
-        if r.status_code == 429:
-            retry_after = float(r.json().get("retry_after", 2))
-            log.warning(f"Rate limited. Waiting {retry_after}s")
-            time.sleep(retry_after)
-            requests.post(webhook_url, json=payload, timeout=10)
-        elif r.status_code not in (200, 204):
-            log.error(f"Discord error {r.status_code}: {r.text}")
-    except Exception as e:
-        log.error(f"Discord send failed: {e}")
-
-
 def send_flight(flight, reason, webhook_url, image_cache=None, seen_aircraft=None):
     embed   = build_embed(flight, reason, image_cache=image_cache, seen_aircraft=seen_aircraft)
     content = "@everyone 🚨 Rare aircraft detected!" if reason == "rare" else None
@@ -592,17 +536,26 @@ def send_flight(flight, reason, webhook_url, image_cache=None, seen_aircraft=Non
     time.sleep(DISCORD_MESSAGE_DELAY)
 
 
-def send_summary(total, rare_count, squawk_count, filtered_count):
+def failed_queries_field(failed, total_queries):
+    return {"name": "⚠️ Failed Queries",
+            "value": f"{failed}/{total_queries} FR24 queries failed, so some flights may be missing",
+            "inline": False}
+
+
+def send_summary(total, rare_count, squawk_count, filtered_count, failed=0, total_queries=0):
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    fields = [
+        {"name": "✈️ Flights",  "value": str(total),          "inline": True},
+        {"name": "🚨 Rare",     "value": str(rare_count),     "inline": True},
+        {"name": "⚠️ Squawks",  "value": str(squawk_count),   "inline": True},
+        {"name": "📁 Filtered", "value": str(filtered_count), "inline": True},
+    ]
+    if failed:
+        fields.append(failed_queries_field(failed, total_queries))
     send_discord(DISCORD_WEBHOOK_URL, embed={
         "title": "📊 Scan Complete",
-        "color": 0x2ECC71,
-        "fields": [
-            {"name": "✈️ Flights",  "value": str(total),          "inline": True},
-            {"name": "🚨 Rare",     "value": str(rare_count),     "inline": True},
-            {"name": "⚠️ Squawks",  "value": str(squawk_count),   "inline": True},
-            {"name": "📁 Filtered", "value": str(filtered_count), "inline": True},
-        ],
+        "color": 0x2ECC71 if not failed else 0xE67E22,
+        "fields": fields,
         "footer": {"text": f"FR24 Monitor • {now}"},
     })
 
@@ -610,19 +563,22 @@ def send_summary(total, rare_count, squawk_count, filtered_count):
 def send_fetch_error():
     send_discord(DISCORD_WEBHOOK_URL, embed={
         "title": "❌ FR24 Fetch Failed",
-        "description": "Could not reach FlightRadar24. The site may be down or your login details are wrong.",
+        "description": "Every FlightRadar24 request failed. FR24 may be down, or it may be blocking GitHub's servers.",
         "color": 0xFF0000,
         "footer": {"text": f"FR24 Monitor • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"},
     })
 
 
-def send_zero_flights():
-    send_discord(DISCORD_WEBHOOK_URL, embed={
+def send_zero_flights(failed=0, total_queries=0):
+    embed = {
         "title": "👻 0 Flights Found",
         "description": "Nothing matched this scan.\nConsolation prize: [JetPhotos Latest](https://www.jetphotos.com/latest-photos)",
         "color": 0x95A5A6,
         "footer": {"text": f"FR24 Monitor • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"},
-    })
+    }
+    if failed:
+        embed["fields"] = [failed_queries_field(failed, total_queries)]
+    send_discord(DISCORD_WEBHOOK_URL, embed=embed)
 
 # ─────────────────────────────────────────────────────────────
 # MAIN
@@ -634,7 +590,7 @@ def main():
     seen_aircraft = load_seen_aircraft()
     daily_log     = load_daily_log()
 
-    fr24, all_flights = fetch_flights()
+    fr24, all_flights, failed, total_queries = fetch_flights()
     if all_flights is None:
         send_fetch_error()
         return
@@ -656,7 +612,7 @@ def main():
 
     all_to_send = matched + filtered
     if not all_to_send:
-        send_zero_flights()
+        send_zero_flights(failed, total_queries)
         return
 
     log.info("Prefetching images...")
@@ -669,7 +625,8 @@ def main():
         reason = get_detection_reason(flight)
         if reason == "rare":
             rare_count += 1
-        if reason == "squawk":
+        # Count squawks on their own, so a rare type squawking 7700 counts as both
+        if (getattr(flight, "squawk", "") or "") in SQUAWK_WATCH:
             squawk_count += 1
         send_flight(flight, reason, DISCORD_WEBHOOK_URL, image_cache=image_cache, seen_aircraft=seen_aircraft)
 
@@ -681,11 +638,13 @@ def main():
         rare_count=rare_count,
         squawk_count=squawk_count,
         filtered_count=len(filtered),
+        failed=failed,
+        total_queries=total_queries,
     )
 
     seen_aircraft = update_seen_aircraft(seen_aircraft, matched + filtered)
     save_seen_aircraft(seen_aircraft)
-    daily_log = update_daily_log(daily_log, matched, filtered, rare_count, squawk_count)
+    daily_log = update_daily_log(daily_log, matched, filtered)
     save_daily_log(daily_log)
 
     log.info("Done.")

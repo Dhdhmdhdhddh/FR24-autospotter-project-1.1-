@@ -5,11 +5,13 @@ Triggered every 3 minutes via cron-job.org.
 """
 
 import os
+import json
 import time
 import logging
-import requests
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from FlightRadarAPI import FlightRadar24API
+
+from discord_utils import send_discord
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
@@ -17,6 +19,10 @@ log = logging.getLogger(__name__)
 FR24_USERNAME           = os.environ.get("FR24_USERNAME", "")
 FR24_PASSWORD           = os.environ.get("FR24_PASSWORD", "")
 DISCORD_WEBHOOK_SQUAWK  = os.environ.get("DISCORD_WEBHOOK_SQUAWK", "")
+
+# Emergency flight IDs per UTC day, read by daily_summary.py for the daily squawk count
+SQUAWK_LOG_FILE = "squawk_log.json"
+SQUAWK_LOG_DAYS = 3
 
 SQUAWK_WATCH = ["7500", "7600", "7700"]
 SQUAWK_MEANINGS = {
@@ -43,6 +49,7 @@ def get_all_zones(zones, parent_name=""):
 
 
 def fetch_squawks():
+    """Returns (flights, error). error is a message if FR24 couldn't be reached at all."""
     try:
         fr24 = FlightRadar24API()
 
@@ -65,6 +72,7 @@ def fetch_squawks():
 
         seen_ids = set()
         found = []
+        failed = 0
 
         for zone_name, bounds in zone_list:
             try:
@@ -80,33 +88,48 @@ def fetch_squawks():
                         found.append(f)
                 time.sleep(0.3)
             except Exception as e:
+                failed += 1
                 log.warning(f"Zone {zone_name} failed: {e}")
                 continue
 
-        log.info(f"Found {len(found)} emergency squawks")
-        return found
+        log.info(f"Found {len(found)} emergency squawks ({failed}/{len(zone_list)} zones failed)")
+        if not zone_list:
+            return [], "FR24 returned no zones to scan."
+        if failed == len(zone_list):
+            return [], f"All {failed} zone requests failed. FR24 may be down or blocking GitHub's servers."
+        return found, None
     except Exception as e:
         log.error(f"Fetch failed: {e}")
-        return []
+        return [], f"Could not reach FlightRadar24: {e}"
 
 
-def send_discord(webhook_url, content=None, embed=None):
-    if not webhook_url:
-        return
-    payload = {}
-    if content:
-        payload["content"] = content
-    if embed:
-        payload["embeds"] = [embed]
+def record_squawks(flights):
+    """Add today's emergency flight IDs to squawk_log.json. Writes only if something changed."""
     try:
-        r = requests.post(webhook_url, json=payload, timeout=10)
-        if r.status_code == 429:
-            time.sleep(float(r.json().get("retry_after", 2)))
-            requests.post(webhook_url, json=payload, timeout=10)
-        elif r.status_code not in (200, 204):
-            log.error(f"Discord error {r.status_code}: {r.text}")
+        with open(SQUAWK_LOG_FILE, "r") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+
+    now   = datetime.now(timezone.utc)
+    today = now.strftime("%Y-%m-%d")
+    ids   = set(data.get(today, []))
+    before = len(ids)
+    for f in flights:
+        fid = getattr(f, "id", None)
+        if fid:
+            ids.add(fid)
+
+    keep = {(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(SQUAWK_LOG_DAYS)}
+    pruned = {d: v for d, v in data.items() if d in keep}
+    if len(ids) == before and pruned == data:
+        return
+    pruned[today] = sorted(ids)
+    try:
+        with open(SQUAWK_LOG_FILE, "w") as f:
+            json.dump(pruned, f, indent=1, sort_keys=True)
     except Exception as e:
-        log.error(f"Discord send failed: {e}")
+        log.warning(f"Could not save squawk log: {e}")
 
 
 def fmt(v):
@@ -162,15 +185,28 @@ def build_squawk_embed(flight):
     }
 
 
+def send_error(message):
+    send_discord(DISCORD_WEBHOOK_SQUAWK, embed={
+        "title": "❌ Squawk Scan Failed",
+        "description": message,
+        "color": 0xFF0000,
+        "footer": {"text": f"FR24 Squawk Scanner • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"},
+    })
+
+
 def main():
     log.info("Squawk scanner starting...")
-    flights = fetch_squawks()
+    flights, error = fetch_squawks()
+    if error:
+        send_error(error)
+        return
 
     for flight in flights:
         embed = build_squawk_embed(flight)
         send_discord(DISCORD_WEBHOOK_SQUAWK, content="@", embed=embed)
         time.sleep(1.5)
 
+    record_squawks(flights)
     log.info("Done.")
 
 

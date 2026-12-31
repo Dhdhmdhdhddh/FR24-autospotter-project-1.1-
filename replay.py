@@ -197,7 +197,7 @@ def make_card(flight, when, path):
     position, details = card_inputs(flight, moment)
     photo, credit = card.fetch_photo(details)
     top10 = top10_at(position.id, moment)
-    card.render_card(position, details, photo, credit, top10).save(path)
+    card.render_card(position, details, photo, credit, top10, moment).save(path)
     return moment, top10
 
 

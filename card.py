@@ -6,9 +6,12 @@ To make one from a flight ID, see replay.py.
 import io
 import glob
 import logging
+import random
 import subprocess
+import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -19,6 +22,9 @@ W, H = 581, 1040
 MAP_W = 1419  # map area right of the panel; 581 + 1419 = 2000, same as the app
 FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
 LOGO = Path(__file__).with_name("fr24_wordmark.png")  # header wordmark
+SCREEN_H, TOOLBAR_Y, NAV_Y = 1250, 1083, 1170  # whole tablet screen, app toolbar, navigation bar
+TABLET_TZ = "America/Chicago"  # the clock on the tablet
+TABLET_ICONS = Path(__file__).with_name("tablet_icons.png")  # notification, status and toolbar icons
 MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
 
@@ -373,16 +379,78 @@ def assemble(card, flight, has_photo):
 
 
 def add_map_area(card):
-    """Widen the card with the map area on the right. Plain grey placeholder for now."""
-    out = Image.new("RGB", (W + MAP_W, card.height), "#808080")
-    out.paste(card, (0, 0))
+    """The full tablet screen, with the map area on the right. Plain grey placeholder for now."""
+    out = Image.new("RGB", (W + MAP_W, SCREEN_H), "#808080")
+    # the app darkens the top of the map, so the logo and status icons stand out
+    fade = Image.new("L", (1, 170))
+    fade.putdata([round(143 * (1 - y / 170)) for y in range(170)])
+    out.paste((0, 0, 0), (W, 0), fade.resize((MAP_W, 170)))
+    out.paste(card.crop((0, 0, W, min(card.height, TOOLBAR_Y))), (0, 0))
     logo = Image.open(MAP_LOGO).convert("RGBA")
     logo = logo.resize((298, round(298 * logo.height / logo.width)), Image.LANCZOS)
     out.paste(logo, (851, 60), logo)  # same spot as the app
     return out
 
 
-def render_card(flight, details, photo=None, credit=None, top10=None):
+def add_tablet_bars(screen, moment, battery=None):
+    """The tablet's status bar, the app's bottom toolbar and the tablet's navigation bar."""
+    local = datetime.fromtimestamp(moment, ZoneInfo(TABLET_TZ))
+    if battery is None:  # made up, but steady: cards from the same hour show the same charge
+        battery = random.Random(int(moment // 3600)).randint(35, 95)
+    icons = Image.open(TABLET_ICONS).convert("RGBA")
+    g = ImageDraw.Draw(screen)
+    light = "#f0f0f0"
+
+    def icon(box, x, y):
+        part = icons.crop(box)
+        screen.paste(part, (x, y), part)
+
+    # status bar, left: time, date, notifications
+    clock, day = local.strftime("%I:%M").lstrip("0"), f"{local:%a, %b} {local.day}"
+    x = 35
+    g.text((x, 28), clock, font=font(25), fill=light, anchor="ls")
+    x += g.textlength(clock, font(25)) + 18
+    g.text((x, 28), day, font=font(25), fill=light, anchor="ls")
+    x += g.textlength(day, font(25)) + 15
+    icon((0, 81, 121, 109), round(x), 6)
+
+    # status bar, right: sound off, location, wifi, battery
+    level = f"{battery}%"
+    g.text((1949, 28), level, font=font(25), fill=light, anchor="rs")
+    icon((130, 81, 217, 109), round(1949 - g.textlength(level, font(25)) - 92), 6)
+    scale = 4  # drawn large then shrunk for smooth edges
+    shape = Image.new("L", (14 * scale, 21 * scale))
+    b = ImageDraw.Draw(shape)
+    b.rounded_rectangle([3.5 * scale, 0, 10.5 * scale, 8 * scale], 1.5 * scale, fill=90)
+    b.rounded_rectangle([0, 3 * scale, 14 * scale - 1, 21 * scale - 1], 3 * scale, fill=90)
+    charged = shape.point(lambda v: 240 if v else 0)
+    empty = round((20.5 - 0.16 * battery) * scale)
+    shape.paste(charged.crop((0, empty, shape.width, shape.height)), (0, empty))
+    screen.paste((255, 255, 255), (1952, 9), shape.resize((14, 21), Image.LANCZOS))
+
+    # app toolbar, with the soft shadow it casts on the panel
+    for i in range(6):
+        row = screen.crop((0, TOOLBAR_Y - 6 + i, W, TOOLBAR_Y - 5 + i))
+        screen.paste(row.point(lambda v, i=i: round(v * (1 - 0.035 * (i + 1)))), (0, TOOLBAR_Y - 6 + i))
+    g.rectangle([0, TOOLBAR_Y, W - 1, NAV_Y - 1], fill="#303030")
+    icon((0, 0, 578, 81), 0, TOOLBAR_Y + 4)
+
+    # navigation bar: solid under the panel, see-through over the map
+    g.rectangle([0, NAV_Y, W - 1, SCREEN_H], fill="#262626")
+    strip = screen.crop((W, NAV_Y, W + MAP_W, SCREEN_H))
+    screen.paste(strip.point(lambda v: round(v * 0.63)), (W, NAV_Y))
+    buttons = Image.new("L", (930 * scale, 32 * scale))
+    b = ImageDraw.Draw(buttons)
+    line = 2 * scale
+    for cx in (12, 22.5, 33):  # recent apps
+        b.rounded_rectangle([(cx - 1) * scale, 3 * scale, (cx + 1) * scale, 28 * scale], scale, fill=185)
+    b.rounded_rectangle([449 * scale, 3 * scale, 475 * scale, 29 * scale], 8 * scale, outline=200, width=line)  # home
+    b.line([(p * scale, q * scale) for p, q in ((909, 3), (896, 16), (909, 29))], fill=200, width=line, joint="curve")
+    screen.paste((255, 255, 255), (538, 1193), buttons.resize((930, 32), Image.LANCZOS))
+    return screen
+
+
+def render_card(flight, details, photo=None, credit=None, top10=None, moment=None):
     im = Image.new("RGB", (W, H), GREY)
     g = ImageDraw.Draw(im)
 
@@ -536,4 +604,4 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
     out = assemble(im, flight, photo is not None)
     if top10:
         out = add_top10_strip(out, *top10)
-    return add_map_area(out)
+    return add_tablet_bars(add_map_area(out), moment or time.time())

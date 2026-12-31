@@ -50,6 +50,17 @@ def country_from_reg(reg, country_id=None):
     return "-", None
 
 
+def timezone_label(tz):
+    """'CET (UTC+01:00)' like the app, or 'UTC' when the airport is unknown."""
+    offset = tz.get("offset")
+    if offset is None:
+        return "UTC"
+    hours, minutes = divmod(abs(offset) // 60, 60)
+    utc = f"UTC{'-' if offset < 0 else '+'}{hours:02}:{minutes:02}"
+    abbr = tz.get("abbr") or ""
+    return f"{abbr} ({utc})" if abbr.isalpha() else utc
+
+
 def font(size, bold=False, medium=False):
     style = "Bold" if bold else "Regular"
     for name in (f"Roboto-{'Medium' if medium else style}.ttf", f"LiberationSans-{style}.ttf",
@@ -146,7 +157,7 @@ def add_top10_strip(card, rank, viewers):
     """Lay the see-through '#1 Worldwide / Tracked by' strip over the top of the photo."""
     gold = "#e8bd45"
     out = card.convert("RGBA")
-    out.alpha_composite(Image.new("RGBA", (W, 50), (40, 40, 45, 170)), (0, 141))
+    out.alpha_composite(Image.new("RGBA", (W, 51), (40, 40, 45, 170)), (0, 140))
     out = out.convert("RGB")
     g = ImageDraw.Draw(out)
     mid, bold, plain = 166, font(24, True), font(24)
@@ -319,8 +330,10 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         tz = a.get("timezone") or {}
         text(cx, 482, iata, 76, anchor="ma")
         text(cx, 568, city.upper(), 23, anchor="ma", max_width=270)
-        if tz.get("offsetHours"):
-            text(cx, 600, f"UTC{tz['offsetHours']}", 17, "#999999", anchor="ma")
+        leg_time = (times.get("real") or {}).get("departure") if key == "origin" else \
+            (times.get("estimated") or {}).get("arrival")
+        if tz.get("offset") is not None or leg_time:  # unknown airport: its time is shown in UTC
+            text(cx, 600, timezone_label(tz), 17, "#999999", anchor="ma")
     g.line([290, 467, 290, 620], fill=WHITE, width=4)
     g.ellipse([254, 481, 326, 553], fill=WHITE)
     paste(plane_icon(52, fill=YELLOW), 264, 491)

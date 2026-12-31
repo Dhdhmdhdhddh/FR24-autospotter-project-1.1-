@@ -148,6 +148,68 @@ def add_top10_strip(card, rank, viewers):
     return out
 
 
+def no_photo_panel(height=342):
+    """The 'Aircraft photo not available' panel: a drawn sky, icon and text."""
+    stops = [(0.0, (70, 122, 176)), (0.35, (158, 184, 206)), (0.55, (84, 118, 156)), (1.0, (56, 88, 128))]
+    column = []
+    for y in range(height):
+        t = y / (height - 1)
+        for (a, ca), (b, cb) in zip(stops, stops[1:]):
+            if a <= t <= b:
+                k = (t - a) / (b - a)
+                column.append(tuple(round(ca[i] + (cb[i] - ca[i]) * k) for i in range(3)))
+                break
+    panel = Image.new("RGB", (1, height))
+    panel.putdata(column)
+    panel = panel.resize((W, height))
+    g = ImageDraw.Draw(panel)
+    # two stacked frames, a plane and a crossed circle
+    g.line([(234, 133), (227, 133), (227, 54), (334, 54), (334, 62)], fill=WHITE, width=3)
+    g.rectangle([238, 66, 346, 143], outline=WHITE, width=3)
+    icon = plane_icon(54, outline=WHITE).rotate(25, resample=Image.BICUBIC)
+    panel.paste(icon, (265, 77), icon)
+    g.ellipse([317, 112, 355, 150], fill=(130, 160, 188), outline=WHITE, width=3)
+    g.line([(328, 123), (344, 139)], fill=WHITE, width=3)
+    g.line([(344, 123), (328, 139)], fill=WHITE, width=3)
+
+    g.text((W // 2, 188), "Aircraft photo not available", font=font(26, True), fill=WHITE, anchor="mm")
+    body = font(23)
+    g.text((W // 2, 239), "If you have a photo and want it to appear on", font=body, fill=WHITE, anchor="mm")
+    lead, link = "Flightradar24, upload it to ", "jetphotos.com"
+    x = (W - g.textlength(lead + link, body)) / 2
+    g.text((x, 275), lead, font=body, fill=WHITE, anchor="lm")
+    g.text((x + g.textlength(lead, body), 275), link, font=body, fill="#7cc4ff", anchor="lm")
+    return panel
+
+
+def recent_flights_bar(reg):
+    bar = Image.new("RGB", (W, 67), "#327cb7")
+    g = ImageDraw.Draw(bar)
+    g.rectangle([60, 18, 95, 50], outline=WHITE, width=2)  # calendar
+    g.line([(60, 26), (95, 26)], fill=WHITE, width=2)
+    for x in (69, 86):
+        g.line([(x, 13), (x, 21)], fill=WHITE, width=2)
+    for x in (67, 76, 85):
+        for y in (32, 41):
+            g.rectangle([x, y, x + 3, y + 3], fill=WHITE)
+    g.text((124, 34), f"Recent {reg} flights", font=font(26, True), fill=WHITE, anchor="lm")
+    g.line([(541, 29), (551, 39), (561, 29)], fill=WHITE, width=3, joint="curve")
+    return bar
+
+
+def assemble(card, flight, has_photo):
+    """Stack header, photo area, details, 'Recent flights' bar and altitude."""
+    photo_part = card.crop((0, 140, W, 467)) if has_photo else no_photo_panel()
+    parts = [card.crop((0, 0, W, 140)), photo_part, card.crop((0, 467, W, 930)),
+             recent_flights_bar(flight.registration or "N/A"), card.crop((0, 930, W, H))]
+    out = Image.new("RGB", (W, sum(p.height for p in parts)), GREY)
+    y = 0
+    for part in parts:
+        out.paste(part, (0, y))
+        y += part.height
+    return out
+
+
 def render_card(flight, details, photo=None, credit=None, top10=None):
     im = Image.new("RGB", (W, H), GREY)
     g = ImageDraw.Draw(im)
@@ -176,10 +238,20 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
     g.rectangle([0, 0, W, 140], fill=DARK)
     g.line([(52, 50), (24, 50)], fill=WHITE, width=4)
     g.line([(36, 38), (24, 50), (36, 62)], fill=WHITE, width=4, joint="curve")
-    g.rounded_rectangle([93, 20, 109 + g.textlength(code, font(18, True)), 46], 4, fill="#0b639c")
-    text(101, 24, code, 18, WHITE, True)
-    operator = (details.get("airline") or details.get("owner") or {}).get("name") or "Unknown operator"
-    text(93, 62, operator, 24, WHITE, max_width=W - 110)
+    operator = (details.get("airline") or details.get("owner") or {}).get("name") or "Private owner"
+    title = (details.get("identification") or {}).get("callsign") or flight.callsign
+    badge_w = g.textlength(code, font(18, True)) + 16
+    badge_x, badge_y = 93, 20
+    if title and title != "N/A":
+        text(93, 18, title, 36, "#f5b81c", True)
+        badge_x, badge_y = 101 + g.textlength(title, font(36, True)), 24
+    g.rounded_rectangle([badge_x, badge_y, badge_x + badge_w, badge_y + 26], 4, fill="#0b639c")
+    text(badge_x + 8, badge_y + 4, code, 18, WHITE, True)
+    text(93, 62 if title else 66, operator, 24, WHITE, max_width=400)
+    # star (decoration only)
+    star = [(545, 20), (550, 32), (563, 33), (553, 42), (556, 55), (545, 48), (534, 55), (537, 42),
+            (527, 33), (540, 32)]
+    g.line(star + star[:2], fill=YELLOW, width=3, joint="curve")
     text(W - 20, 108, "FR24-autospotter", 17, "#d9b23c", True, "ra")
 
     # photo: fill the box, centre-cropped
@@ -193,8 +265,6 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         if credit:
             paste(fade_strip(400, 47, 110), 0, top + box_h - 47)
             text(13, top + box_h - 24, f"© {credit}", 18, WHITE, anchor="lm", max_width=W - 30)
-    else:
-        paste(plane_icon(140, fill="#8795a5"), W // 2 - 70, top + 93)
 
     # "open photo" button, bottom right of the photo (decoration only)
     bx, by = 532, top + box_h - 49
@@ -226,13 +296,20 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         local = datetime.fromtimestamp(ts, timezone(timedelta(seconds=offset)))
         return local.strftime("%I:%M %p").lstrip("0")
 
+    def show_time(right, value):
+        clock_part, _, half = value.partition(" ")
+        if half:
+            text(right, 661, half, 18, anchor="rs")
+            right -= g.textlength(half, font(18)) + 6
+        text(right, 661, clock_part, 30, anchor="rs")
+
     g.rectangle([0, 621, W, 680], fill="#dddddd")
     for line in ([0, 621, W, 621], [290, 621, 290, 680], [0, 680, W, 680]):
         g.line(line, fill=WHITE, width=4)
     text(13, 638, "ACTUAL", 21, LABEL, True)
-    text(276, 634, clock("real", "departure", "origin"), 28, anchor="ra")
+    show_time(276, clock("real", "departure", "origin"))
     text(305, 638, "ESTIMATED", 21, LABEL, True)
-    text(566, 634, clock("estimated", "arrival", "destination"), 28, anchor="ra")
+    show_time(566, clock("estimated", "arrival", "destination"))
 
     # aircraft block
     g.line([91, 682, 91, H], fill=WHITE, width=4)
@@ -258,8 +335,9 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
     g.line([(39, 1006), (46, 998), (53, 1006)], fill="#444444", width=3)
     g.line([(39, 1017), (46, 1024), (53, 1017)], fill="#444444", width=3)
     pair(118, 948, "BAROMETRIC ALTITUDE", f"{flight.altitude:,} ft", 220)
-    pair(350, 948, "VERTICAL SPEED", f"{flight.vertical_speed:,} fpm", 215)
-    return add_top10_strip(im, *top10) if top10 else im
+    pair(350, 948, "VERTICAL SPEED", f"{flight.vertical_speed:+,} fpm" if flight.vertical_speed else "0 fpm", 215)
+    out = assemble(im, flight, photo is not None)
+    return add_top10_strip(out, *top10) if top10 else out
 
 
 def demo_flights(api):

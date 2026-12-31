@@ -1,23 +1,28 @@
 """
 FR24 Squawk Scanner — Lightweight emergency monitor
-Zone-based scan, only posts 7500/7600/7700 squawks.
+Asks FR24 for the whole world by squawk code, one lookup per code (7500/7600/7700).
 Triggered every 3 minutes via cron-job.org.
 """
 
 import os
+import sys
 import json
 import time
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from FlightRadarAPI import FlightRadar24API
+from types import SimpleNamespace
+
+from fr24 import FR24, BoundingBox
+from fr24.grpc import LiveFeedParams, live_feed
+from fr24.proto import parse_data
+from fr24.proto.v1_pb2 import LiveFeedResponse
 
 from discord_utils import send_discord
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
-FR24_USERNAME           = os.environ.get("FR24_USERNAME", "")
-FR24_PASSWORD           = os.environ.get("FR24_PASSWORD", "")
 DISCORD_WEBHOOK_SQUAWK  = os.environ.get("DISCORD_WEBHOOK_SQUAWK", "")
 
 # Emergency flight IDs per UTC day, read by daily_summary.py for the daily squawk count
@@ -25,6 +30,9 @@ SQUAWK_LOG_FILE = "squawk_log.json"
 SQUAWK_LOG_DAYS = 3
 
 SQUAWK_WATCH = ["7500", "7600", "7700"]
+QUERY_DELAY  = 1   # seconds between lookups
+RETRY_WAIT   = 20  # seconds before the second and last try of a failed lookup
+WORLD = BoundingBox(south=-90, north=90, west=-180, east=180)
 SQUAWK_MEANINGS = {
     "7500": "✈️ Hijacking",
     "7600": "📻 Radio Failure",
@@ -32,75 +40,63 @@ SQUAWK_MEANINGS = {
 }
 
 
-def get_all_zones(zones, parent_name=""):
-    result = []
-    for name, data in zones.items():
-        if name == "subzones":
-            continue
-        if not isinstance(data, dict):
-            continue
-        full_name = f"{parent_name}/{name}" if parent_name else name
-        subzones = data.get("subzones", {})
-        if subzones:
-            result.extend(get_all_zones(subzones, full_name))
-        else:
-            result.append((full_name, data))
-    return result
+def to_flight(row, squawk):
+    """Feed row -> the fields build_squawk_embed uses. The feed leaves the squawk blank."""
+    info = row.extra_info
+    return SimpleNamespace(
+        id=f"{row.flightid:x}", squawk=squawk, callsign=row.callsign,
+        registration=info.reg, aircraft_code=info.type, airline_icao=airline_from_callsign(row.callsign),
+        origin_airport_iata=getattr(info.route, "from"), destination_airport_iata=info.route.to,
+        altitude=row.alt, ground_speed=row.speed, latitude=row.lat, longitude=row.lon,
+    )
+
+
+def airline_from_callsign(callsign):
+    """'SKW3701' -> 'SKW'. Private callsigns such as 'N242SY' have no airline."""
+    prefix, rest = callsign[:3], callsign[3:4]
+    return prefix if prefix.isalpha() and rest.isdigit() else ""
+
+
+async def flights_squawking(fr24, code):
+    query = LiveFeedParams(bounding_box=WORLD, fields={"flight", "reg", "route", "type"}).to_proto()
+    query.filters_list.squawks_list.append(int(code, 16))  # FR24 wants 7700 as 0x7700
+    response = await live_feed(fr24.http.client, query, fr24.http.grpc_headers)
+    response.raise_for_status()
+    rows = parse_data(response.content, LiveFeedResponse).unwrap().flights_list
+    return [to_flight(row, code) for row in rows]
+
+
+async def scan():
+    """Returns (flights, codes that could not be checked)."""
+    found, failed = {}, []
+    async with FR24() as fr24:
+        for code in SQUAWK_WATCH:
+            for attempt in (1, 2):
+                try:
+                    for f in await flights_squawking(fr24, code):
+                        found.setdefault(f.id, f)
+                    break
+                except Exception as e:
+                    log.warning(f"Squawk {code} lookup failed (attempt {attempt}/2): {e!r}")
+                    if attempt == 1:
+                        await asyncio.sleep(RETRY_WAIT)
+            else:
+                failed.append(code)
+            await asyncio.sleep(QUERY_DELAY)
+    return list(found.values()), failed
 
 
 def fetch_squawks():
-    """Returns (flights, error). error is a message if FR24 couldn't be reached at all."""
+    """Returns (flights, error). error is a message if any code couldn't be checked."""
     try:
-        fr24 = FlightRadar24API()
-
-        # Fix for FR24 bot detection added ~Apr 29 2026
-        _headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            "Referer": "https://www.flightradar24.com/",
-            "Origin": "https://www.flightradar24.com",
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "en-US,en;q=0.9",
-        }
-        for attr in ("_session", "session", "_api"):
-            obj = getattr(fr24, attr, None)
-            if obj and hasattr(obj, "headers"):
-                obj.headers.update(_headers)
-                break
-
-        zones = fr24.get_zones()
-        zone_list = get_all_zones(zones)
-
-        seen_ids = set()
-        found = []
-        failed = 0
-
-        for zone_name, bounds in zone_list:
-            try:
-                bounds_str = f"{bounds['tl_y']},{bounds['br_y']},{bounds['tl_x']},{bounds['br_x']}"
-                flights = fr24.get_flights(bounds=bounds_str)
-                for f in flights:
-                    squawk = (getattr(f, "squawk", "") or "")
-                    if squawk not in SQUAWK_WATCH:
-                        continue
-                    fid = getattr(f, "id", None)
-                    if fid and fid not in seen_ids:
-                        seen_ids.add(fid)
-                        found.append(f)
-                time.sleep(0.3)
-            except Exception as e:
-                failed += 1
-                log.warning(f"Zone {zone_name} failed: {e}")
-                continue
-
-        log.info(f"Found {len(found)} emergency squawks ({failed}/{len(zone_list)} zones failed)")
-        if not zone_list:
-            return [], "FR24 returned no zones to scan."
-        if failed == len(zone_list):
-            return [], f"All {failed} zone requests failed. FR24 may be down or blocking GitHub's servers."
-        return found, None
+        flights, failed = asyncio.run(scan())
     except Exception as e:
-        log.error(f"Fetch failed: {e}")
-        return [], f"Could not reach FlightRadar24: {e}"
+        log.error(f"Fetch failed: {e!r}")
+        return [], f"Could not reach FlightRadar24: {e!r}"
+    log.info(f"Found {len(flights)} emergency squawks ({len(failed)}/{len(SQUAWK_WATCH)} lookups failed)")
+    if failed:
+        return flights, f"FR24 refused the lookup for squawk {', '.join(failed)}, so those emergencies may be missing."
+    return flights, None
 
 
 def record_squawks(flights):
@@ -199,7 +195,6 @@ def main():
     flights, error = fetch_squawks()
     if error:
         send_error(error)
-        return
 
     for flight in flights:
         embed = build_squawk_embed(flight)
@@ -208,6 +203,8 @@ def main():
 
     record_squawks(flights)
     log.info("Done.")
+    if error:
+        sys.exit(1)  # turn the GitHub run red
 
 
 if __name__ == "__main__":

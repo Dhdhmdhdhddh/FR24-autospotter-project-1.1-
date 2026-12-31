@@ -10,11 +10,12 @@ from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 
 import requests
-from PIL import Image, ImageDraw, ImageFont, features
+from PIL import Image, ImageDraw, ImageFont
 
 log = logging.getLogger(__name__)
 
 W, H = 581, 1040
+FLAG_DIR = "/usr/share/iso-flags-png-320x240"
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
 
 # registration prefix -> (country, ISO code). Longest matching prefix wins.
@@ -28,7 +29,10 @@ PREFIXES = {
     "YA-": ("Afghanistan", "AF"), "5A-": ("Libya", "LY"), "ST-": ("Sudan", "SD"),
     "PK-": ("Indonesia", "ID"), "HK-": ("Colombia", "CO"), "XA-": ("Mexico", "MX"),
     "XB-": ("Mexico", "MX"), "YV": ("Venezuela", "VE"), "VH-": ("Australia", "AU"),
-    "ZS-": ("South Africa", "ZA"), "5Y-": ("Kenya", "KE"), "9Q-": ("DR Congo", "CD"),
+    "ZS-": ("South Africa", "ZA"), "LZ-": ("Bulgaria", "BG"), "SP-": ("Poland", "PL"),
+    "PH-": ("Netherlands", "NL"), "JA": ("Japan", "JP"), "PR-": ("Brazil", "BR"),
+    "PT-": ("Brazil", "BR"), "VT-": ("India", "IN"), "LV-": ("Argentina", "AR"),
+    "HZ-": ("Saudi Arabia", "SA"), "A7-": ("Qatar", "QA"), "EI-": ("Ireland", "IE"), "5Y-": ("Kenya", "KE"), "9Q-": ("DR Congo", "CD"),
 }
 
 
@@ -53,19 +57,16 @@ def font(size, bold=False, medium=False):
 
 
 def flag_image(iso):
-    """Colour flag from the Noto emoji font, or None if this machine can't draw it."""
-    hits = glob.glob("/usr/share/fonts/**/NotoColorEmoji.ttf", recursive=True)
-    if not iso or not hits or not features.check("raqm"):
+    """Flat flag from the iso-flags package, sized like the app's. None if not installed."""
+    if not iso:
         return None
-    emoji = "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in iso)
-    canvas = Image.new("RGBA", (180, 160))
-    ImageDraw.Draw(canvas).text((10, 10), emoji, font=ImageFont.truetype(hits[0], 109),
-                                embedded_color=True)
-    box = canvas.getbbox()
-    if not box:
+    try:
+        flag = Image.open(f"{FLAG_DIR}/{iso.lower()}.png").convert("RGBA")
+    except OSError:
         return None
-    flag = canvas.crop(box)
-    return flag.resize((round(flag.width * 32 / flag.height), 32), Image.LANCZOS)
+    flag = flag.resize((48, 27), Image.LANCZOS)
+    ImageDraw.Draw(flag).rectangle([0, 0, 47, 26], outline="#bbbbbb")
+    return flag
 
 
 def plane_icon(size, fill=None, outline=None):
@@ -332,7 +333,7 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
     flag = flag_image(iso)
     if flag:
         text(350, 782, "COUNTRY OF REG.", 17, LABEL, True)
-        paste(flag, 350, 810)
+        paste(flag, 350, 811)
     else:
         pair(350, 782, "COUNTRY OF REG.", country, 215)
     pair(118, 857, "SERIAL NUMBER (MSN)", aircraft.get("msn") or "-", 220)

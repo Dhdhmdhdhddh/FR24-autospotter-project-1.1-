@@ -42,9 +42,9 @@ def country_from_reg(reg, country_id=None):
     return "-", None
 
 
-def font(size, bold=False):
+def font(size, bold=False, medium=False):
     style = "Bold" if bold else "Regular"
-    for name in (f"Roboto-{style}.ttf", f"LiberationSans-{style}.ttf",
+    for name in (f"Roboto-{'Medium' if medium else style}.ttf", f"LiberationSans-{style}.ttf",
                  "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"):
         hits = glob.glob(f"/usr/share/fonts/**/{name}", recursive=True)
         if hits:
@@ -124,19 +124,19 @@ def top10_entry(api, flight_id):
 
 
 def add_top10_strip(card, rank, viewers):
-    """Insert the '#1 Worldwide / Tracked by' strip between the header and the photo."""
-    strip_h, gold = 50, "#e8bd45"
-    out = Image.new("RGB", (card.width, card.height + strip_h), "#575b63")
-    out.paste(card.crop((0, 0, card.width, 140)), (0, 0))
-    out.paste(card.crop((0, 140, card.width, card.height)), (0, 140 + strip_h))
+    """Lay the see-through '#1 Worldwide / Tracked by' strip over the top of the photo."""
+    gold = "#e8bd45"
+    out = card.convert("RGBA")
+    out.alpha_composite(Image.new("RGBA", (W, 50), (40, 40, 45, 170)), (0, 141))
+    out = out.convert("RGB")
     g = ImageDraw.Draw(out)
-    mid, bold, plain = 165, font(23, True), font(23)
+    mid, bold, plain = 166, font(24, True), font(24)
 
     g.text((16, mid), f"#{rank}", font=bold, fill=gold, anchor="lm")
     g.text((16 + g.textlength(f"#{rank} ", bold), mid), "Worldwide", font=plain, fill=gold, anchor="lm")
 
     g.rounded_rectangle([512, 154, 565, 177], 4, fill=gold)
-    g.text((538, mid), "LIVE", font=font(17, True), fill="#444850", anchor="mm")
+    g.text((538, mid), "LIVE", font=font(18, True), fill="#444850", anchor="mm")
     # people icon
     for cx, r, base in ((474, 4, 174), (494, 4, 174), (484, 5, 176)):
         g.ellipse([cx - r, base - 19, cx + r, base - 19 + 2 * r], fill=gold)
@@ -234,25 +234,35 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
     times = details.get("time") or {}
     code = flight.aircraft_code or "N/A"
 
-    # header
+    # header (positions measured from the app)
     g.rectangle([0, 0, W, 140], fill=DARK)
-    g.line([(52, 50), (24, 50)], fill=WHITE, width=4)
-    g.line([(36, 38), (24, 50), (36, 62)], fill=WHITE, width=4, joint="curve")
+    g.line([(58, 86), (36, 86)], fill=WHITE, width=3)
+    g.line([(46, 75), (35, 86), (46, 97)], fill=WHITE, width=3, joint="curve")
     operator = (details.get("airline") or details.get("owner") or {}).get("name") or "Private owner"
-    title = (details.get("identification") or {}).get("callsign") or flight.callsign
-    badge_w = g.textlength(code, font(18, True)) + 16
-    badge_x, badge_y = 93, 20
-    if title and title != "N/A":
-        text(93, 18, title, 36, "#f5b81c", True)
-        badge_x, badge_y = 101 + g.textlength(title, font(36, True)), 24
-    g.rounded_rectangle([badge_x, badge_y, badge_x + badge_w, badge_y + 26], 4, fill="#0b639c")
-    text(badge_x + 8, badge_y + 4, code, 18, WHITE, True)
-    text(93, 62 if title else 66, operator, 24, WHITE, max_width=400)
+    identification = details.get("identification") or {}
+    title = identification.get("callsign") or flight.callsign
+    title = None if title in ("", "N/A") else title
+    number = (identification.get("number") or {}).get("default")
+
+    def badge(x, label, color):
+        width = g.textlength(label, font(18, True)) + 14
+        g.rounded_rectangle([x, 59, x + width, 86], 5, fill=color)
+        text(x + 7, 73, label, 18, WHITE, True, "lm")
+        return x + width + 7
+
+    x = 93
+    if title:
+        text(x, 74, title, 36, "#f5b81c", True, "lm")
+        x += g.textlength(title, font(36, True)) + 9
+        if number and number != title:
+            x = badge(x, number, "#a9a9a9")
+    badge(x, code, "#0b639c")
+    text(93, 110, operator, 24, WHITE, anchor="lm", max_width=335)
+    text(560, 110, "FR24-autospotter", 15, "#d9b23c", True, "rm")
     # star (decoration only)
-    star = [(545, 20), (550, 32), (563, 33), (553, 42), (556, 55), (545, 48), (534, 55), (537, 42),
-            (527, 33), (540, 32)]
+    star = [(545, 55), (550, 65), (562, 66), (553, 74), (556, 86), (545, 80), (534, 86), (537, 74),
+            (528, 66), (540, 65)]
     g.line(star + star[:2], fill=YELLOW, width=3, joint="curve")
-    text(W - 20, 108, "FR24-autospotter", 17, "#d9b23c", True, "ra")
 
     # photo: fill the box, centre-cropped
     top, box_h = 140, 327

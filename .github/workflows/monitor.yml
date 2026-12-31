@@ -22,7 +22,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install requests FlightRadarAPI==1.7.1 beautifulsoup4
+        run: pip install requests FlightRadarAPI==1.7.1 beautifulsoup4 "fr24[httpx]==0.4.2"
 
       - name: Run FR24 monitor
         env:

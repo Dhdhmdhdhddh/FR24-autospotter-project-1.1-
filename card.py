@@ -22,23 +22,78 @@ W, H = 581, 1040
 MAP_W = 1419  # map area right of the panel; 581 + 1419 = 2000, same as the app
 FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
 LOGO = Path(__file__).with_name("fr24_wordmark.png")  # header wordmark
+MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
+
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 # registration prefix -> (country, ISO code). Longest matching prefix wins.
 PREFIXES = {
-    "N": ("United States", "US"), "C-": ("Canada", "CA"), "G-": ("United Kingdom", "GB"),
-    "D-": ("Germany", "DE"), "F-": ("France", "FR"), "I-": ("Italy", "IT"), "EC-": ("Spain", "ES"),
-    "TC-": ("Turkey", "TR"), "EP-": ("Iran", "IR"), "UR-": ("Ukraine", "UA"), "RA-": ("Russia", "RU"),
-    "RF-": ("Russia", "RU"), "EW-": ("Belarus", "BY"), "4K-": ("Azerbaijan", "AZ"),
-    "EK": ("Armenia", "AM"), "UP-": ("Kazakhstan", "KZ"), "UK": ("Uzbekistan", "UZ"),
-    "EX-": ("Kyrgyzstan", "KG"), "B-": ("China", "CN"), "A6-": ("UAE", "AE"), "YI-": ("Iraq", "IQ"),
-    "YA-": ("Afghanistan", "AF"), "5A-": ("Libya", "LY"), "ST-": ("Sudan", "SD"),
-    "PK-": ("Indonesia", "ID"), "HK-": ("Colombia", "CO"), "XA-": ("Mexico", "MX"),
-    "XB-": ("Mexico", "MX"), "YV": ("Venezuela", "VE"), "VH-": ("Australia", "AU"),
-    "ZS-": ("South Africa", "ZA"), "LZ-": ("Bulgaria", "BG"), "SP-": ("Poland", "PL"),
-    "PH-": ("Netherlands", "NL"), "JA": ("Japan", "JP"), "PR-": ("Brazil", "BR"),
-    "PT-": ("Brazil", "BR"), "VT-": ("India", "IN"), "LV-": ("Argentina", "AR"),
-    "HZ-": ("Saudi Arabia", "SA"), "A7-": ("Qatar", "QA"), "EI-": ("Ireland", "IE"), "5Y-": ("Kenya", "KE"), "9Q-": ("DR Congo", "CD"),
+    "AP-": ("Pakistan", "PK"), "A2-": ("Botswana", "BW"), "A3-": ("Tonga", "TO"), "A40-": ("Oman", "OM"),
+    "A4O-": ("Oman", "OM"), "A5-": ("Bhutan", "BT"), "A6-": ("UAE", "AE"), "A7-": ("Qatar", "QA"),
+    "A8-": ("Liberia", "LR"), "A9C-": ("Bahrain", "BH"), "B-": ("China", "CN"), "C-": ("Canada", "CA"),
+    "C2-": ("Nauru", "NR"), "C3-": ("Andorra", "AD"), "C5-": ("Gambia", "GM"), "C6-": ("Bahamas", "BS"),
+    "C9-": ("Mozambique", "MZ"), "CC-": ("Chile", "CL"), "CN-": ("Morocco", "MA"), "CP-": ("Bolivia", "BO"),
+    "CS-": ("Portugal", "PT"), "CR-": ("Portugal", "PT"), "CU-": ("Cuba", "CU"), "CX-": ("Uruguay", "UY"),
+    "D-": ("Germany", "DE"), "D2-": ("Angola", "AO"), "D4-": ("Cape Verde", "CV"), "D6-": ("Comoros", "KM"),
+    "DQ-": ("Fiji", "FJ"), "E3-": ("Eritrea", "ER"), "E5-": ("Cook Islands", "CK"), "E7-": ("Bosnia", "BA"),
+    "EC-": ("Spain", "ES"), "EI-": ("Ireland", "IE"), "EJ-": ("Ireland", "IE"), "EK": ("Armenia", "AM"),
+    "EP-": ("Iran", "IR"), "ER-": ("Moldova", "MD"), "ES-": ("Estonia", "EE"), "ET-": ("Ethiopia", "ET"),
+    "EW-": ("Belarus", "BY"), "EX-": ("Kyrgyzstan", "KG"), "EY-": ("Tajikistan", "TJ"),
+    "EZ-": ("Turkmenistan", "TM"), "F-": ("France", "FR"), "G-": ("United Kingdom", "GB"),
+    "H4-": ("Solomon Islands", "SB"), "HA-": ("Hungary", "HU"), "HB-": ("Switzerland", "CH"),
+    "HC-": ("Ecuador", "EC"), "HH-": ("Haiti", "HT"), "HI": ("Dominican Republic", "DO"),
+    "HK-": ("Colombia", "CO"), "HL": ("South Korea", "KR"), "HP-": ("Panama", "PA"),
+    "HR-": ("Honduras", "HN"), "HS-": ("Thailand", "TH"), "HZ-": ("Saudi Arabia", "SA"),
+    "I-": ("Italy", "IT"), "J2-": ("Djibouti", "DJ"), "J3-": ("Grenada", "GD"),
+    "J5-": ("Guinea-Bissau", "GW"), "J6-": ("St Lucia", "LC"), "J7-": ("Dominica", "DM"),
+    "J8-": ("St Vincent", "VC"), "JA": ("Japan", "JP"), "JU-": ("Mongolia", "MN"), "JY-": ("Jordan", "JO"),
+    "LN-": ("Norway", "NO"), "LQ-": ("Argentina", "AR"), "LV-": ("Argentina", "AR"),
+    "LX-": ("Luxembourg", "LU"), "LY-": ("Lithuania", "LT"), "LZ-": ("Bulgaria", "BG"),
+    "M-": ("Isle of Man", "IM"), "N": ("United States", "US"), "OB-": ("Peru", "PE"),
+    "OD-": ("Lebanon", "LB"), "OE-": ("Austria", "AT"), "OH-": ("Finland", "FI"), "OK-": ("Czechia", "CZ"),
+    "OM-": ("Slovakia", "SK"), "OO-": ("Belgium", "BE"), "OY-": ("Denmark", "DK"),
+    "P-": ("North Korea", "KP"), "P2-": ("Papua New Guinea", "PG"), "P4-": ("Aruba", "AW"),
+    "PH-": ("Netherlands", "NL"), "PJ-": ("Curacao", "CW"), "PK-": ("Indonesia", "ID"),
+    "PP-": ("Brazil", "BR"), "PR-": ("Brazil", "BR"), "PS-": ("Brazil", "BR"), "PT-": ("Brazil", "BR"),
+    "PU-": ("Brazil", "BR"), "PZ-": ("Suriname", "SR"), "RA-": ("Russia", "RU"), "RF-": ("Russia", "RU"),
+    "RDPL-": ("Laos", "LA"), "RP-": ("Philippines", "PH"), "S2-": ("Bangladesh", "BD"),
+    "S5-": ("Slovenia", "SI"), "S7-": ("Seychelles", "SC"), "S9-": ("Sao Tome", "ST"),
+    "SE-": ("Sweden", "SE"), "SP-": ("Poland", "PL"), "SN-": ("Poland", "PL"), "ST-": ("Sudan", "SD"),
+    "SU-": ("Egypt", "EG"), "SX-": ("Greece", "GR"), "T7-": ("San Marino", "SM"), "T8-": ("Palau", "PW"),
+    "TC-": ("Turkey", "TR"), "TF-": ("Iceland", "IS"), "TG-": ("Guatemala", "GT"),
+    "TI-": ("Costa Rica", "CR"), "TJ-": ("Cameroon", "CM"), "TL-": ("Central African Rep.", "CF"),
+    "TN-": ("Congo", "CG"), "TR-": ("Gabon", "GA"), "TS-": ("Tunisia", "TN"), "TT-": ("Chad", "TD"),
+    "TU-": ("Ivory Coast", "CI"), "TY-": ("Benin", "BJ"), "TZ-": ("Mali", "ML"), "UK": ("Uzbekistan", "UZ"),
+    "UP-": ("Kazakhstan", "KZ"), "UR-": ("Ukraine", "UA"), "V2-": ("Antigua", "AG"), "V3-": ("Belize", "BZ"),
+    "V4-": ("St Kitts", "KN"), "V5-": ("Namibia", "NA"), "V6-": ("Micronesia", "FM"),
+    "V7-": ("Marshall Islands", "MH"), "V8-": ("Brunei", "BN"), "VH-": ("Australia", "AU"),
+    "VN-": ("Vietnam", "VN"), "VP-A": ("Anguilla", "AI"), "VP-B": ("Bermuda", "BM"),
+    "VQ-B": ("Bermuda", "BM"), "VP-C": ("Cayman Islands", "KY"), "VP-F": ("Falkland Islands", "FK"),
+    "VP-G": ("Gibraltar", "GI"), "VP-L": ("British Virgin Is.", "VG"), "VP-M": ("Montserrat", "MS"),
+    "VQ-T": ("Turks and Caicos", "TC"), "VT-": ("India", "IN"), "XA-": ("Mexico", "MX"),
+    "XB-": ("Mexico", "MX"), "XC-": ("Mexico", "MX"), "XT-": ("Burkina Faso", "BF"),
+    "XU-": ("Cambodia", "KH"), "XY-": ("Myanmar", "MM"), "YA-": ("Afghanistan", "AF"), "YI-": ("Iraq", "IQ"),
+    "YJ-": ("Vanuatu", "VU"), "YK-": ("Syria", "SY"), "YL-": ("Latvia", "LV"), "YN-": ("Nicaragua", "NI"),
+    "YR-": ("Romania", "RO"), "YS-": ("El Salvador", "SV"), "YU-": ("Serbia", "RS"),
+    "YV": ("Venezuela", "VE"), "Z-": ("Zimbabwe", "ZW"), "Z3-": ("North Macedonia", "MK"),
+    "Z8-": ("South Sudan", "SS"), "ZA-": ("Albania", "AL"), "ZK-": ("New Zealand", "NZ"),
+    "ZP-": ("Paraguay", "PY"), "ZS-": ("South Africa", "ZA"), "ZT-": ("South Africa", "ZA"),
+    "ZU-": ("South Africa", "ZA"), "2-": ("Guernsey", "GG"), "3A-": ("Monaco", "MC"),
+    "3B-": ("Mauritius", "MU"), "3C-": ("Equatorial Guinea", "GQ"), "3D-": ("Eswatini", "SZ"),
+    "3DC-": ("Eswatini", "SZ"), "3X-": ("Guinea", "GN"), "4K-": ("Azerbaijan", "AZ"),
+    "4L-": ("Georgia", "GE"), "4O-": ("Montenegro", "ME"), "4R-": ("Sri Lanka", "LK"),
+    "4W-": ("Timor-Leste", "TL"), "4X-": ("Israel", "IL"), "5A-": ("Libya", "LY"), "5B-": ("Cyprus", "CY"),
+    "5H-": ("Tanzania", "TZ"), "5N-": ("Nigeria", "NG"), "5R-": ("Madagascar", "MG"),
+    "5T-": ("Mauritania", "MR"), "5U-": ("Niger", "NE"), "5V-": ("Togo", "TG"), "5W-": ("Samoa", "WS"),
+    "5X-": ("Uganda", "UG"), "5Y-": ("Kenya", "KE"), "6O-": ("Somalia", "SO"), "6V-": ("Senegal", "SN"),
+    "6W-": ("Senegal", "SN"), "6Y-": ("Jamaica", "JM"), "7O-": ("Yemen", "YE"), "7P-": ("Lesotho", "LS"),
+    "7Q-": ("Malawi", "MW"), "7T-": ("Algeria", "DZ"), "8P-": ("Barbados", "BB"), "8Q-": ("Maldives", "MV"),
+    "8R-": ("Guyana", "GY"), "9A-": ("Croatia", "HR"), "9G-": ("Ghana", "GH"), "9H-": ("Malta", "MT"),
+    "9J-": ("Zambia", "ZM"), "9K-": ("Kuwait", "KW"), "9L-": ("Sierra Leone", "SL"),
+    "9M-": ("Malaysia", "MY"), "9N-": ("Nepal", "NP"), "9Q-": ("DR Congo", "CD"), "9S-": ("DR Congo", "CD"),
+    "9T-": ("DR Congo", "CD"), "9U-": ("Burundi", "BI"), "9V-": ("Singapore", "SG"), "9XR-": ("Rwanda", "RW"),
+    "9Y-": ("Trinidad and Tobago", "TT"), "ZJ-": ("Jersey", "JE"),
 }
 
 
@@ -46,6 +101,13 @@ def country_from_reg(reg, country_id=None):
     reg = (reg or "").upper()
     if country_id == 236:  # FR24's ID for the US; military serials have no prefix
         return "United States", "US"
+    if reg.startswith("B-"):  # shared by four places, told apart by what follows
+        if reg[2:].isdigit() and len(reg) == 7:
+            return "Taiwan", "TW"
+        if reg[2:3] in ("H", "K", "L") and reg[2:].isalpha():
+            return "Hong Kong", "HK"
+        if reg[2:3] == "M" and reg[2:].isalpha():
+            return "Macau", "MO"
     for prefix in sorted(PREFIXES, key=len, reverse=True):
         if reg.startswith(prefix):
             return PREFIXES[prefix]
@@ -114,6 +176,29 @@ def plane_icon(size, fill=None, outline=None):
     return big.resize((size, size), Image.LANCZOS)
 
 
+def altitude_icon():
+    """Side-on plane above an up/down arrow, traced from the app. Drawn 8x then shrunk."""
+    big = Image.new("RGBA", (760, 576))
+    d = ImageDraw.Draw(big)
+    plane = [(150, 143), (230, 192), (327, 192), (267, 101), (276, 92), (290, 95), (425, 189), (500, 193),
+             (540, 202), (565, 217), (567, 232), (545, 249), (200, 249), (150, 143)]
+    arrow = [[(358, 302), (358, 490)], [(308, 350), (358, 300), (408, 350)], [(308, 440), (358, 490), (408, 440)]]
+    for path in [plane] + arrow:
+        d.line(path, fill="#3a3a3a", width=21, joint="curve")
+        for x, y in path:
+            d.ellipse([x - 10, y - 10, x + 10, y + 10], fill="#3a3a3a")
+    return big.resize((95, 72), Image.LANCZOS)
+
+
+def built_label(born):
+    """'1960-02-01' -> 'Feb 1960'. FR24 sometimes only knows the year."""
+    parts = (born or "").split("-")
+    if not parts[0].isdigit() or int(parts[0]) == 0:
+        return None
+    month = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+    return f"{MONTHS[month - 1]} {parts[0]}" if 1 <= month <= 12 else parts[0]
+
+
 def fetch_photo(details):
     """First FR24 (JetPhotos) picture as (image, photographer), or (None, None).
     Uses the 'medium' size: it has no black bar baked in, so the credit is drawn by us."""
@@ -144,7 +229,7 @@ async def _member_details(flight_id, username, password):
         response.raise_for_status()
         info = parse_data(response.content, FlightDetailsResponse).unwrap().aircraft_info
     known_age = info.ac_age or info.ac_birth_date
-    return {"msn": info.msn or None,
+    return {"msn": info.msn or None, "born": info.ac_birth_date or None,
             "age": f"{info.ac_age} year{'' if info.ac_age == 1 else 's'}" if known_age else None}
 
 
@@ -161,14 +246,28 @@ def member_details(flight_id):
         return {}
 
 
+def photo_dots(details):
+    """How many swipe dots the app shows: one per photo (3 at most) plus its 'upload yours' page."""
+    photos = ((details.get("aircraft") or {}).get("images") or {}).get("medium") or []
+    return min(len(photos), 3) + 1 if photos else 0
+
+
+def add_photo_dots(im, count, y=418):
+    """See-through white dots centred on the photo, the first one bright."""
+    size, gap, scale = 17, 33.6, 4  # drawn large then shrunk for smooth edges
+    for i in range(count):
+        dot = Image.new("L", (size * scale, size * scale))
+        ImageDraw.Draw(dot).ellipse([0, 0, size * scale - 1, size * scale - 1], fill=204 if i == 0 else 79)
+        dot = dot.resize((size, size), Image.LANCZOS)
+        x = W / 2 + (i - (count - 1) / 2) * gap
+        im.paste(WHITE, (round(x - size / 2), y - size // 2), dot)
+
+
 def fade_strip(width, height, alpha):
-    """See-through dark strip: even on the left, fading to nothing on the right."""
-    solid = width // 3
-    row = [alpha if x < solid else round(alpha * (1 - (x - solid) / (width - solid)))
-           for x in range(width)]
+    """See-through dark strip that fades evenly from the left edge to nothing."""
     mask = Image.new("L", (width, 1))
-    mask.putdata(row)
-    strip = Image.new("RGBA", (width, height), (20, 20, 30, 0))
+    mask.putdata([round(alpha * (1 - x / width)) for x in range(width)])
+    strip = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     strip.putalpha(mask.resize((width, height)))
     return strip
 
@@ -277,6 +376,9 @@ def add_map_area(card):
     """Widen the card with the map area on the right. Plain grey placeholder for now."""
     out = Image.new("RGB", (W + MAP_W, card.height), "#808080")
     out.paste(card, (0, 0))
+    logo = Image.open(MAP_LOGO).convert("RGBA")
+    logo = logo.resize((298, round(298 * logo.height / logo.width)), Image.LANCZOS)
+    out.paste(logo, (851, 60), logo)  # same spot as the app
     return out
 
 
@@ -320,7 +422,7 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         text(x + 7, 73, label, 18, WHITE, True, "lm")
         return x + width + 7
 
-    x = 93
+    x = 93 if title else 100
     if title:
         text(x, 74, title, 36, "#f5b81c", True, "lm")
         x += g.textlength(title, font(36, True)) + 9
@@ -331,10 +433,11 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
     logo = Image.open(LOGO).convert("RGBA")
     logo = logo.resize((114, round(114 * logo.height / logo.width)), Image.LANCZOS)
     paste(logo, 446, 98)
-    # star (decoration only)
+    # star (decoration only, the app hides it when there is no callsign)
     star = [(545, 55), (550, 65), (562, 66), (553, 74), (556, 86), (545, 80), (534, 86), (537, 74),
             (528, 66), (540, 65)]
-    g.line(star + star[:2], fill=YELLOW, width=3, joint="curve")
+    if title:
+        g.line(star + star[:2], fill=YELLOW, width=3, joint="curve")
 
     # photo: fill the box, centre-cropped
     top, box_h = 140, 327
@@ -345,8 +448,10 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         left, upper = (p.width - W) // 2, (p.height - box_h) // 2
         im.paste(p.crop((left, upper, left + W, upper + box_h)), (0, top))
         if credit:
-            paste(fade_strip(400, 47, 110), 0, top + box_h - 47)
+            paste(fade_strip(290, 47, 62), 0, top + box_h - 47)
             text(13, top + box_h - 24, f"© {credit}", 18, WHITE, anchor="lm", max_width=W - 30)
+
+        add_photo_dots(im, photo_dots(details))
 
     # "open photo" button, bottom right of the photo (decoration only)
     bx, by = 532, top + box_h - 49
@@ -411,13 +516,13 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         pair(350, 782, "COUNTRY OF REG.", country, 215)
     pair(118, 857, "SERIAL NUMBER (MSN)", aircraft.get("msn") or "-", 220)
     pair(350, 857, "AGE", aircraft.get("age") or "-", 215)
+    built = built_label(aircraft.get("born"))
+    if built:
+        text(350 + g.textlength("AGE", font(17, True)) + 10, 857, f"({built})", 17, DARK, True)
 
     # altitude block
     g.line([0, 930, W, 930], fill=WHITE, width=4)
-    paste(plane_icon(48, outline="#444444"), 22, 948)
-    g.line([46, 998, 46, 1024], fill="#444444", width=3)
-    g.line([(39, 1006), (46, 998), (53, 1006)], fill="#444444", width=3)
-    g.line([(39, 1017), (46, 1024), (53, 1017)], fill="#444444", width=3)
+    paste(altitude_icon(), 0, 943)
     pair(118, 948, "BAROMETRIC ALTITUDE", f"{flight.altitude:,} ft", 220)
     pair(350, 948, "VERTICAL SPEED", f"{flight.vertical_speed:+,} fpm" if flight.vertical_speed else "0 fpm", 215)
     out = assemble(im, flight, photo is not None)
@@ -449,7 +554,7 @@ def main():
             top10 = top10_entry(api, flight.id)
             member = member_details(flight.id)
             details.setdefault("aircraft", {}).update({k: v for k, v in member.items() if v})
-            print(f"member details: msn={member.get('msn')} age={member.get('age')}")
+            print(f"member details: msn={member.get('msn')} age={member.get('age')} born={member.get('born')}")
             render_card(flight, details, photo, credit, top10).save("card.png")
             print(f"card.png: {flight.aircraft_code} {flight.registration} top10={top10}")
             return

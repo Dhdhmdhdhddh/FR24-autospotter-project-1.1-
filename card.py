@@ -24,7 +24,8 @@ FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
 LOGO = Path(__file__).with_name("fr24_wordmark.png")  # header wordmark
 SCREEN_H, TOOLBAR_Y, NAV_Y = 1250, 1083, 1170  # whole tablet screen, app toolbar, navigation bar
 TABLET_TZ = "America/Chicago"  # the clock on the tablet
-TABLET_ICONS = Path(__file__).with_name("tablet_icons.png")  # notification, status and toolbar icons
+TABLET_ICONS = Path(__file__).with_name("tablet_icons.png")  # status and toolbar icons
+NOTIFICATION_ICONS = Path(__file__).with_name("notification_icons")  # the catalog: drop in a 33x28 PNG to add one
 MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
 
@@ -395,8 +396,10 @@ def add_map_area(card):
 def add_tablet_bars(screen, moment, battery=None):
     """The tablet's status bar, the app's bottom toolbar and the tablet's navigation bar."""
     local = datetime.fromtimestamp(moment, ZoneInfo(TABLET_TZ))
-    if battery is None:  # made up, but steady: cards from the same hour show the same charge
-        battery = random.Random(int(moment // 3600)).randint(35, 95)
+    # charge and notifications are made up, but steady: cards from the same hour show the same ones
+    steady = random.Random(int(moment // 3600))
+    if battery is None:
+        battery = steady.randint(35, 95)
     icons = Image.open(TABLET_ICONS).convert("RGBA")
     g = ImageDraw.Draw(screen)
     light = "#f0f0f0"
@@ -411,8 +414,14 @@ def add_tablet_bars(screen, moment, battery=None):
     g.text((x, 28), clock, font=font(25), fill=light, anchor="ls")
     x += g.textlength(clock, font(25)) + 18
     g.text((x, 28), day, font=font(25), fill=light, anchor="ls")
-    x += g.textlength(day, font(25)) + 15
-    icon((0, 81, 121, 109), round(x), 6)
+    x = round(x + g.textlength(day, font(25)) + 14)
+    # three from the catalog, repeats allowed like on the real tablet, then a dot for "more"
+    catalog = sorted(NOTIFICATION_ICONS.glob("*.png"))
+    for path in steady.choices(catalog, k=3):
+        part = Image.open(path).convert("RGBA")
+        screen.paste(part, (x, 6), part)
+        x += 33
+    g.ellipse([x + 11, 16, x + 17, 22], fill=light)
 
     # status bar, right: sound off, location, wifi, battery
     level = f"{battery}%"

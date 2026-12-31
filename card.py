@@ -7,6 +7,7 @@ import io
 import glob
 import logging
 from datetime import datetime, timezone, timedelta
+from types import SimpleNamespace
 
 import requests
 from PIL import Image, ImageDraw, ImageFont, features
@@ -109,7 +110,45 @@ def fade_strip(width, height, alpha):
     return strip
 
 
-def render_card(flight, details, photo=None, credit=None):
+def top10_entry(api, flight_id):
+    """(rank, viewers) if this flight is in FR24's 10 most tracked, else None."""
+    try:
+        rows = (api.get_most_tracked() or {}).get("data") or []
+    except Exception as e:
+        log.warning(f"Most-tracked lookup failed: {e}")
+        return None
+    for rank, row in enumerate(rows[:10], 1):
+        if row.get("flight_id") == flight_id:
+            return rank, row.get("clicks") or 0
+    return None
+
+
+def add_top10_strip(card, rank, viewers):
+    """Insert the '#1 Worldwide / Tracked by' strip between the header and the photo."""
+    strip_h, gold = 50, "#e8bd45"
+    out = Image.new("RGB", (card.width, card.height + strip_h), "#575b63")
+    out.paste(card.crop((0, 0, card.width, 140)), (0, 0))
+    out.paste(card.crop((0, 140, card.width, card.height)), (0, 140 + strip_h))
+    g = ImageDraw.Draw(out)
+    mid, bold, plain = 165, font(23, True), font(23)
+
+    g.text((16, mid), f"#{rank}", font=bold, fill=gold, anchor="lm")
+    g.text((16 + g.textlength(f"#{rank} ", bold), mid), "Worldwide", font=plain, fill=gold, anchor="lm")
+
+    g.rounded_rectangle([512, 154, 565, 177], 4, fill=gold)
+    g.text((538, mid), "LIVE", font=font(17, True), fill="#444850", anchor="mm")
+    # people icon
+    for cx, r, base in ((474, 4, 174), (494, 4, 174), (484, 5, 176)):
+        g.ellipse([cx - r, base - 19, cx + r, base - 19 + 2 * r], fill=gold)
+        g.pieslice([cx - r - 3, base - 8, cx + r + 3, base + 4], 180, 360, fill=gold)
+
+    count = f"{viewers:,}"
+    g.text((456, mid), count, font=bold, fill=gold, anchor="rm")
+    g.text((456 - g.textlength(count, bold), mid), "Tracked by ", font=plain, fill=gold, anchor="rm")
+    return out
+
+
+def render_card(flight, details, photo=None, credit=None, top10=None):
     im = Image.new("RGB", (W, H), GREY)
     g = ImageDraw.Draw(im)
 
@@ -220,22 +259,33 @@ def render_card(flight, details, photo=None, credit=None):
     g.line([(39, 1017), (46, 1024), (53, 1017)], fill="#444444", width=3)
     pair(118, 948, "BAROMETRIC ALTITUDE", f"{flight.altitude:,} ft", 220)
     pair(350, 948, "VERTICAL SPEED", f"{flight.vertical_speed:,} fpm", 215)
-    return im
+    return add_top10_strip(im, *top10) if top10 else im
+
+
+def demo_flights(api):
+    """Top 10 flights first (to show the strip), then some watched types."""
+    for row in ((api.get_most_tracked() or {}).get("data") or [])[:10]:
+        details = api.get_flight_details(SimpleNamespace(id=row["flight_id"]))
+        reg = (details.get("aircraft") or {}).get("registration")
+        for flight in api.get_flights(registration=reg) if reg else []:
+            if flight.id == row["flight_id"]:
+                yield flight, details
+    for ftype in ["A124", "IL76", "A310", "MD11", "K35R"]:
+        for flight in api.get_flights(aircraft_type=ftype)[:5]:
+            if flight.registration not in ("", "N/A"):
+                yield flight, api.get_flight_details(flight)
 
 
 def main():
     from FlightRadarAPI import FlightRadar24API
     api = FlightRadar24API()
-    for ftype in ["A124", "A3ST", "IL76", "A310", "MD11", "K35R"]:
-        flights = [f for f in api.get_flights(aircraft_type=ftype)
-                   if f.registration not in ("", "N/A") and f.altitude > 1000]
-        for flight in flights[:5]:
-            details = api.get_flight_details(flight)
-            photo, credit = fetch_photo(details)
-            if photo:
-                render_card(flight, details, photo, credit).save("card.png")
-                print(f"card.png: {flight.aircraft_code} {flight.registration}")
-                return
+    for flight, details in demo_flights(api):
+        photo, credit = fetch_photo(details)
+        if photo:
+            top10 = top10_entry(api, flight.id)
+            render_card(flight, details, photo, credit, top10).save("card.png")
+            print(f"card.png: {flight.aircraft_code} {flight.registration} top10={top10}")
+            return
     raise SystemExit("No live flight with a photo found")
 
 

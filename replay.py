@@ -10,6 +10,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -122,6 +123,29 @@ def landing_or_eta(flight):
     return (status.get("eventTime") or {}).get("utc")
 
 
+def airports_at(airports, moment):
+    """FR24 gives each airport's time zone as it is today. Use the one from back then (daylight saving)."""
+    fixed = {}
+    for key, airport in (airports or {}).items():
+        name = ((airport or {}).get("timezone") or {}).get("name")
+        try:
+            local = datetime.fromtimestamp(moment, ZoneInfo(name))
+        except Exception:  # unknown airport or zone: leave it as it came
+            fixed[key] = airport
+            continue
+        zone = {**airport["timezone"], "offset": int(local.utcoffset().total_seconds()), "abbr": local.strftime("%Z")}
+        fixed[key] = {**airport, "timezone": zone}
+    return fixed
+
+
+def airline_from_callsign(callsign):
+    """'DLH419' -> Lufthansa. Older recordings leave the airline out."""
+    from monitor import get_airline_name
+    match = re.match(r"([A-Z]{3})\d", callsign or "")
+    name = get_airline_name(match.group(1)) if match else None
+    return {"name": name} if name and name != match.group(1) else None
+
+
 def card_inputs(flight, moment):
     """The replay in the shape card.render_card expects, frozen at this moment."""
     point = point_at(flight["track"], moment)
@@ -131,8 +155,9 @@ def card_inputs(flight, moment):
     age = plane.get("age") or {}  # filled in only when logged in, like the serial number
     years = age.get("years")
     details = {
-        "identification": ident, "airline": flight.get("airline"), "owner": flight.get("owner"),
-        "airport": flight.get("airport"),
+        "identification": ident, "airline": flight.get("airline") or (
+            None if flight.get("owner") else airline_from_callsign(ident.get("callsign"))), "owner": flight.get("owner"),
+        "airport": airports_at(flight.get("airport"), moment),
         "time": {"real": {"departure": flight_span(flight)[0]}, "estimated": {"arrival": landing_or_eta(flight)}},
         "aircraft": {"model": model, "hex": plane.get("modes"), "msn": plane.get("serialNo"),
                      "images": flight.get("aircraftImages") or {},

@@ -6,6 +6,7 @@ Demo: python card.py  ->  picks a live flight and writes card.png
 import io
 import glob
 import logging
+import subprocess
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 
@@ -15,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 log = logging.getLogger(__name__)
 
 W, H = 581, 1040
-FLAG_DIR = "/usr/share/iso-flags-png-320x240"
+FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
 
 # registration prefix -> (country, ISO code). Longest matching prefix wins.
@@ -56,17 +57,31 @@ def font(size, bold=False, medium=False):
     return ImageFont.load_default(size)
 
 
+def us_flag():
+    """Drawn pixel by pixel: 13 stripes of exactly 2px stay sharp, unlike a shrunk image."""
+    flag = Image.new("RGBA", (48, 26), "#ffffff")
+    g = ImageDraw.Draw(flag)
+    for y in range(0, 26, 4):
+        g.rectangle([0, y, 47, y + 1], fill="#c8102e")
+    g.rectangle([0, 0, 21, 13], fill="#2a2f6c")
+    for row, y in enumerate(range(2, 13, 3)):
+        for x in range(2 + (row % 2) * 2, 21, 4):
+            g.point((x, y), fill="#ffffff")
+    return flag
+
+
 def flag_image(iso):
-    """Flat flag from the iso-flags package, sized like the app's. None if not installed."""
+    """Flat 48x26 flag like the app's, or None if it isn't available."""
     if not iso:
         return None
+    if iso == "US":
+        return us_flag()
     try:
-        flag = Image.open(f"{FLAG_DIR}/{iso.lower()}.png").convert("RGBA")
-    except OSError:
+        png = subprocess.run(["rsvg-convert", "-w", "48", "-h", "26", f"{FLAG_DIR}/{iso.lower()}.svg"],
+                             capture_output=True, check=True, timeout=10).stdout
+        return Image.open(io.BytesIO(png)).convert("RGBA")
+    except (OSError, subprocess.SubprocessError):
         return None
-    flag = flag.resize((48, 27), Image.LANCZOS)
-    ImageDraw.Draw(flag).rectangle([0, 0, 47, 26], outline="#bbbbbb")
-    return flag
 
 
 def plane_icon(size, fill=None, outline=None):

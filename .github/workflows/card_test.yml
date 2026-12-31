@@ -4,7 +4,7 @@ name: FR24 Card Test
 on:
   push:
     branches: [test]
-    paths: [card.py, fr24_wordmark.png, fr24_logo.png, .github/workflows/card_test.yml]
+    paths: [card.py, replay.py, fr24_wordmark.png, fr24_logo.png, .github/workflows/card_test.yml]
 
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
         env:  # only used for the serial number and age, which FR24 keeps for members
           FR24_USERNAME: ${{ secrets.FR24_USERNAME }}
           FR24_PASSWORD: ${{ secrets.FR24_PASSWORD }}
-        run: python card.py
+        run: python replay.py card 43334e1e 20:12  # a landed KC-135 with a known serial number and age
       - uses: actions/upload-artifact@v4
         with:
           name: card

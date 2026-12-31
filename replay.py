@@ -1,0 +1,222 @@
+"""Look up any FR24 flight by its ID, landed or not, and draw its card at a chosen moment.
+
+    python replay.py info 4333002e
+    python replay.py card 4333002e 17:30               (24-hour clock, UTC)
+    python replay.py card 4333002e "2026-12-31 17:30"  (flights longer than a day need the date)
+"""
+import argparse
+import asyncio
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import requests
+
+import card
+
+TOP10_CHANNEL = "1490182118230327389"  # the top 10 posts double as our log of viewer counts
+TOP10_MAX_GAP = 5 * 60  # seconds; no post this close to the chosen time -> no viewers bar
+DISCORD_EPOCH_MS = 1420070400000
+
+
+class UserError(Exception):
+    """Something to tell the person asking, such as a time outside the flight."""
+
+
+async def _fetch(flight_id):
+    from fr24 import FR24
+    from fr24.json import PlaybackParams, playback
+    username, password = os.environ.get("FR24_USERNAME"), os.environ.get("FR24_PASSWORD")
+    async with FR24() as fr24:
+        if username and password:
+            try:
+                await fr24.login({"username": username, "password": password})
+            except Exception as e:  # still works without, just not as far back
+                print(f"FR24 login failed: {type(e).__name__}")
+        http = fr24.http
+        return await playback(http.client, PlaybackParams(flight_id=flight_id), http.json_headers, http.auth)
+
+
+def fetch_flight(flight_id):
+    flight_id = flight_id.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{6,9}", flight_id):
+        raise UserError("That doesn't look like a flight ID. It should look like 4333002e.")
+    response = asyncio.run(_fetch(flight_id))
+    if response.status_code != 200:
+        raise UserError(f"FR24 couldn't give me that flight (code {response.status_code}).")
+    data = ((response.json().get("result") or {}).get("response") or {}).get("data") or {}
+    flight = data.get("flight") or {}
+    if not flight.get("track"):
+        raise UserError("FR24 has no recording for that flight. The ID may be wrong or too old.")
+    flight["track"].sort(key=lambda p: p["timestamp"])
+    return flight
+
+
+def feet(point):
+    return (point.get("altitude") or {}).get("feet") or 0
+
+
+def flight_span(flight):
+    """(takeoff, landing) as timestamps. Landing is None while the flight is still in the air."""
+    track = flight["track"]
+    airborne = [p["timestamp"] for p in track if feet(p) > 0]
+    takeoff = airborne[0] if airborne else track[0]["timestamp"]
+    if (flight.get("status") or {}).get("live"):
+        return takeoff, None
+    return takeoff, landing_or_eta(flight) or (airborne or [track[-1]["timestamp"]])[-1]
+
+
+def clock(ts, with_date=False):
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M" if with_date else "%H:%M")
+
+
+def span_text(flight):
+    takeoff, landing = flight_span(flight)
+    long = (landing or flight["track"][-1]["timestamp"]) - takeoff >= 86400
+    return f"{clock(takeoff, long)}–{clock(landing, long) if landing else 'now'} UTC"
+
+
+def pick_moment(flight, when):
+    """Turn '07:30' or '2026-12-31 07:30' (UTC) into a timestamp inside this flight."""
+    track = flight["track"]
+    first, last = track[0]["timestamp"], track[-1]["timestamp"]
+    live = (flight.get("status") or {}).get("live")
+    if not when:
+        if live:
+            return last
+        raise UserError(f"That flight has landed, so pick a time. It ran {span_text(flight)}.")
+    match = re.fullmatch(r"(?:(\d{4}-\d\d-\d\d)[ T])?(\d{1,2}):(\d\d)", when.strip())
+    try:
+        date, hour, minute = match.groups()
+        time_of_day = timedelta(hours=int(hour), minutes=int(minute))
+        if time_of_day >= timedelta(days=1) or int(minute) > 59:
+            raise ValueError
+        day = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc) if date else None
+    except (AttributeError, ValueError):
+        raise UserError("Write the time like 07:30, or 2026-12-31 07:30 with the date.") from None
+    if day:
+        options = [(day + time_of_day).timestamp()]
+    else:
+        start = datetime.fromtimestamp(first, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        days = (last - int(start.timestamp())) // 86400 + 1
+        options = [(start + timedelta(days=n) + time_of_day).timestamp() for n in range(days)]
+    # a minute of slack, so the exact start and end shown by "info" both work
+    options = [t for t in options if first - 60 <= t <= last + 60]
+    if not options:
+        raise UserError(f"That flight ran {span_text(flight)}. Pick a time in there.")
+    if len(options) > 1:
+        raise UserError(f"That flight passed {when} more than once. Add the date, like {clock(options[0], True)}.")
+    return min(max(options[0], first), last)
+
+
+def point_at(track, moment):
+    """The last recorded position at or before this moment."""
+    return [p for p in track if p["timestamp"] <= moment][-1]
+
+
+def landing_or_eta(flight):
+    status = (flight.get("status") or {}).get("generic") or {}
+    if (status.get("status") or {}).get("type") != "arrival":
+        return None
+    return (status.get("eventTime") or {}).get("utc")
+
+
+def card_inputs(flight, moment):
+    """The replay in the shape card.render_card expects, frozen at this moment."""
+    point = point_at(flight["track"], moment)
+    ident, aircraft = flight.get("identification") or {}, flight.get("aircraft") or {}
+    plane = aircraft.get("identification") or {}
+    model = aircraft.get("model") or {}
+    age = plane.get("age") or {}
+    details = {
+        "identification": ident, "airline": flight.get("airline"), "owner": flight.get("owner"),
+        "airport": flight.get("airport"),
+        "time": {"real": {"departure": flight_span(flight)[0]}, "estimated": {"arrival": landing_or_eta(flight)}},
+        "aircraft": {"model": model, "hex": plane.get("modes"), "msn": plane.get("serialNo"),
+                     "images": flight.get("aircraftImages") or {},
+                     "age": age.get("age") if isinstance(age, dict) else age,
+                     "born": age.get("date") if isinstance(age, dict) else None},
+    }
+    position = SimpleNamespace(
+        id=ident.get("id"), callsign=ident.get("callsign") or "", aircraft_code=model.get("code"),
+        registration=plane.get("registration") or "", altitude=feet(point),
+        vertical_speed=(point.get("verticalSpeed") or {}).get("fpm") or 0,
+        latitude=point.get("latitude"), longitude=point.get("longitude"), heading=point.get("heading"))
+    return position, details
+
+
+def find_in_post(description, flight_id):
+    """(rank, viewers) of this flight in one top 10 post. Old posts have the ID as a plain number."""
+    ids = rf"(?:{flight_id}|{int(flight_id, 16)})"
+    for entry in re.split(r"\n(?=`\d+\.`)", description or ""):
+        rank, viewers = re.match(r"`(\d+)\.`", entry), re.search(r"([\d,]+) live", entry)
+        if rank and viewers and re.search(rf"(?:/|`){ids}(?:\)|`)", entry):
+            return int(rank.group(1)), int(viewers.group(1).replace(",", ""))
+    return None
+
+
+def top10_at(flight_id, moment):
+    """(rank, viewers) from the top 10 post closest to this moment, or None."""
+    token = os.environ.get("DISCORD_BOT_TOKEN")
+    if not token:
+        return None
+    try:
+        r = requests.get(f"https://discord.com/api/v10/channels/{TOP10_CHANNEL}/messages",
+                         params={"around": (int(moment * 1000) - DISCORD_EPOCH_MS) << 22, "limit": 10},
+                         headers={"Authorization": f"Bot {token}", "User-Agent": "DiscordBot (cards, 1.0)"},
+                         timeout=15)
+        r.raise_for_status()
+        posts = [(abs(((int(m["id"]) >> 22) + DISCORD_EPOCH_MS) / 1000 - moment), m["embeds"][0])
+                 for m in r.json() if m.get("embeds")]
+    except Exception as e:  # the card is still worth making without the viewers bar
+        print(f"Top 10 lookup failed: {type(e).__name__}")
+        return None
+    gap, post = min(posts, key=lambda p: p[0], default=(None, None))
+    return find_in_post(post.get("description"), flight_id) if post and gap <= TOP10_MAX_GAP else None
+
+
+def info_text(flight):
+    position, details = card_inputs(flight, flight["track"][-1]["timestamp"])
+    places = [(((details["airport"] or {}).get(k) or {}).get("position") or {}).get("region", {}).get("city") or "N/A"
+              for k in ("origin", "destination")]
+    operator = (details["airline"] or details["owner"] or {}).get("name") or "Private owner"
+    return "\n".join([
+        f"{position.callsign or 'No callsign'} · {operator}",
+        f"{details['aircraft']['model'].get('text') or position.aircraft_code} · {position.registration or 'N/A'}",
+        f"{places[0]} → {places[1]}",
+        f"Date: {clock(flight_span(flight)[0], True)[:10]}",
+        f"Flight time: {span_text(flight)}",
+        f"Highest: {max(feet(p) for p in flight['track']):,} ft",
+    ])
+
+
+def make_card(flight, when, path):
+    moment = pick_moment(flight, when)
+    position, details = card_inputs(flight, moment)
+    photo, credit = card.fetch_photo(details)
+    top10 = top10_at(position.id, moment)
+    card.render_card(position, details, photo, credit, top10).save(path)
+    return moment, top10
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=["info", "card"])
+    parser.add_argument("flight_id")
+    parser.add_argument("time", nargs="?", help="UTC, like 07:30")
+    parser.add_argument("--out", default="card.png")
+    args = parser.parse_args()
+    try:
+        flight = fetch_flight(args.flight_id)
+        print(info_text(flight))
+        if args.command == "card":
+            moment, top10 = make_card(flight, args.time, args.out)
+            print(f"{args.out}: {clock(moment, True)} UTC, top10={top10}")
+            print("FR24 plane info:", flight["aircraft"].get("identification"))
+    except UserError as e:
+        raise SystemExit(str(e))
+
+
+if __name__ == "__main__":
+    main()

@@ -22,16 +22,15 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install requests FlightRadarAPI beautifulsoup4
+        run: pip install requests "fr24[httpx]==0.4.2"
 
       - name: Run Squawk Scanner
         env:
-          FR24_USERNAME:          ${{ secrets.FR24_USERNAME }}
-          FR24_PASSWORD:          ${{ secrets.FR24_PASSWORD }}
           DISCORD_WEBHOOK_SQUAWK: ${{ secrets.DISCORD_WEBHOOK_SQUAWK }}
         run: python squawk.py
 
       - name: Commit squawk log
+        if: ${{ !cancelled() }}
         run: |
           git config user.name "FR24 Monitor"
           git config user.email "fr24monitor@users.noreply.github.com"

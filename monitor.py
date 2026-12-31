@@ -8,17 +8,23 @@ import os
 import sys
 import json
 import time
+import asyncio
 import logging
 import requests
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import FlightRadarAPI.api as fr24_library
 from FlightRadarAPI import FlightRadar24API
+from fr24 import FR24
+from fr24.grpc import FlightDetailsParams, flight_details
+from fr24.proto import parse_data
+from fr24.proto.v1_pb2 import FlightDetailsResponse
 
 from aircraft_names import get_aircraft_name
 from discord_utils import send_discord
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per photo otherwise
 log = logging.getLogger(__name__)
 
 # ─────────────────────────────────────────────────────────────
@@ -35,6 +41,8 @@ DISCORD_MESSAGE_DELAY     = 1.5
 TYPES_PER_QUERY   = 10   # types asked for in one lookup
 QUERY_DELAY       = 3    # seconds between lookups
 RATE_LIMIT_WAIT   = 60   # seconds to wait after a 429
+PHOTO_DELAY       = 0.3  # seconds between FR24 photo lookups
+PHOTO_CACHE_DAYS  = 7    # then look again, in case FR24 picked a new photo
 RATE_LIMIT_WAITS  = 2    # waits allowed per scan before giving up
 
 # The library instantly repeats an empty lookup up to 4 times. Once is enough.
@@ -386,6 +394,8 @@ def get_planespotters_image(reg):
     try:
         url = f"https://api.planespotters.net/pub/photos/reg/{reg}"
         r = requests.get(url, timeout=5, headers={"User-Agent": "FR24Monitor/1.0"})
+        if r.status_code != 200:
+            log.warning(f"Planespotters answered {r.status_code} for {reg}")
         if r.status_code == 200:
             photos = r.json().get("photos", [])
             if photos:
@@ -396,25 +406,59 @@ def get_planespotters_image(reg):
     return None
 
 
-def prefetch_images(flights):
-    regs = list({fmt(getattr(f, "registration", None)) for f in flights})
-    regs = [r for r in regs if r != "N/A"]
-    results = {}
+def cached_photo(entry):
+    """The photo saved for this plane, if FR24 was asked recently enough."""
+    try:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(entry["photo"]["checked"])
+        return entry["photo"] if age.days < PHOTO_CACHE_DAYS else None
+    except (KeyError, TypeError, ValueError):
+        return None
 
-    def fetch_one(reg):
-        return reg, get_planespotters_image(reg)
 
-    with ThreadPoolExecutor(max_workers=10) as executor:
-        futures = {executor.submit(fetch_one, reg): reg for reg in regs}
-        for future in as_completed(futures):
+async def fetch_fr24_photos(flights):
+    """{registration: photo} with the first photo FR24 shows for each plane (hosted by JetPhotos).
+    Uses FR24's newer feed: the old one refuses after about 15 lookups a minute."""
+    photos = {}
+    async with FR24() as fr24:
+        for flight in flights:
             try:
-                reg, url = future.result()
-                results[reg] = url
-            except Exception:
-                pass
+                query = FlightDetailsParams(flight_id=int(flight.id, 16), verbose=False)
+                response = await flight_details(fr24.http.client, query, fr24.http.grpc_headers)
+                response.raise_for_status()
+                images = parse_data(response.content, FlightDetailsResponse).unwrap().aircraft_info.images_list
+                photos[flight.registration] = {
+                    "url":     images[0].medium if images else None,
+                    "credit":  images[0].copyright if images else None,
+                    "checked": datetime.now(timezone.utc).isoformat(),
+                }
+            except Exception as e:
+                log.warning(f"FR24 photo lookup for {flight.registration} failed: {e!r}")
+                if is_rate_limit(e):
+                    break  # stop asking, the alerts matter more
+            await asyncio.sleep(PHOTO_DELAY)
+    return photos
 
-    log.info(f"Prefetched images for {len(results)} registrations")
-    return results
+
+def prefetch_images(flights, seen_aircraft):
+    """{registration: photo}. FR24's own photo first, Planespotters if it has none."""
+    planes = {f.registration: f for f in flights if fmt(getattr(f, "registration", None)) != "N/A"}
+    photos = {reg: cached_photo(seen_aircraft.get(reg.upper(), {})) for reg in planes}
+    to_ask = [planes[reg] for reg, photo in photos.items() if not photo]
+    if to_ask:
+        try:
+            photos.update(asyncio.run(fetch_fr24_photos(to_ask)))
+        except Exception as e:
+            log.warning(f"FR24 photos unavailable: {e!r}")
+
+    from_fr24 = sum(bool(p and p["url"]) for p in photos.values())
+    missing   = [reg for reg, p in photos.items() if not (p and p["url"])]
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        for reg, url in zip(missing, executor.map(get_planespotters_image, missing)):
+            if url:
+                photos[reg] = {"url": url, "credit": None}
+    found = sum(bool(p and p["url"]) for p in photos.values())
+    log.info(f"Photos: {found}/{len(photos)} planes, {from_fr24} from FR24 ({len(to_ask)} looked up)")
+    return photos
 
 
 def get_fr24_link(flight):
@@ -523,7 +567,7 @@ def build_embed(flight, reason, image_cache=None, seen_aircraft=None):
     fr24_link = get_fr24_link(flight)
     jp_link   = get_jetphotos_link(reg)
     ap_link   = get_aviationphoto_link(reg)
-    photo_url = image_cache.get(reg) if image_cache else None
+    photo     = (image_cache or {}).get(reg) or {}
     ts_str    = discord_timestamp(ts) if ts else "N/A"
     status    = get_sighting_status(reg, seen_aircraft or {})
 
@@ -567,8 +611,10 @@ def build_embed(flight, reason, image_cache=None, seen_aircraft=None):
 
     if description:
         embed["description"] = description
-    if photo_url:
-        embed["image"] = {"url": photo_url}
+    if photo.get("url"):
+        embed["image"] = {"url": photo["url"]}
+        if photo.get("credit"):
+            embed["footer"]["text"] += f" • Photo © {photo['credit']}"
 
     return embed
 
@@ -672,7 +718,7 @@ def main():
     log.info(f"{len(all_to_send)} new, {len(matched) + len(filtered) - len(all_to_send)} already posted")
 
     log.info("Prefetching images...")
-    image_cache = prefetch_images(all_to_send)
+    image_cache = prefetch_images(all_to_send, seen_aircraft)
 
     rare_count   = 0
     squawk_count = 0
@@ -711,6 +757,9 @@ def main():
     matched  = [f for f in matched if id(f) not in unsent]
     filtered = [f for f in filtered if id(f) not in unsent]
     seen_aircraft = update_seen_aircraft(seen_aircraft, matched + filtered)
+    for reg, photo in image_cache.items():
+        if photo and "checked" in photo and reg.upper() in seen_aircraft:
+            seen_aircraft[reg.upper()]["photo"] = photo
     save_seen_aircraft(seen_aircraft)
     daily_log = update_daily_log(daily_log, matched, filtered)
     save_daily_log(daily_log)

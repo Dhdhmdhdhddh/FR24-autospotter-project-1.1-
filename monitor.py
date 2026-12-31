@@ -88,6 +88,31 @@ FILTERED_AIRLINES = [
     "XPR", "EID", "CGD", "AZG", "KMF", "EAF", "PCE", "CLY", "AAH",
 ]
 
+# Common regulars: still posted, but to the filtered channel.
+# Picked from the May 24 - Oct 4 2026 history: seen every week and 5,000+ times (2,000+ for single airframes).
+# Only that airline's planes of that type are sorted out, never the whole type.
+FILTERED_COMBOS = {
+    "B733": [
+        "AKT", "CSS", "JAV", "JDE", "KGZ", "KRE", "NIG", "OEY", "RGM", "SHI",
+        "TYA", "UCG", "VBB", "VRH",
+    ],
+    "B734": [
+        "ABR", "ACL", "AKT", "CGF", "CSS", "DAO", "ESF", "GPX", "HAT", "KMI",
+        "KRE", "MYU", "RER", "ROI", "SID", "TWI", "UBD", "XKY",
+    ],
+    "B735": [
+        "ANT", "AXV", "CPN", "LKN", "SHI", "SHS", "SYR", "VSV",
+    ],
+    "B736": [
+        "DAH", "WWW",
+    ],
+}
+
+# Single airframes that are just as common but have no airline listed
+FILTERED_REGS = [
+    "ZS-TEY", "ZS-TLY",
+]
+
 EXCLUDED_COMBOS = [
     {"type": "F100", "airline": "UTY"},
     {"type": "F100", "airline": "QLK"},
@@ -346,8 +371,14 @@ def get_detection_reason(flight):
 
 
 def is_filtered(flight):
-    airline = (getattr(flight, "airline_icao", "") or "").upper()
-    return airline in [a.upper() for a in FILTERED_AIRLINES]
+    ftype   = (getattr(flight, "aircraft_code", "") or "").upper()
+    reg     = (getattr(flight, "registration",  "") or "").upper()
+    airline = (getattr(flight, "airline_icao",  "") or "").upper()
+    if airline in FILTERED_AIRLINES:
+        return True
+    if (getattr(flight, "squawk", "") or "") in SQUAWK_WATCH:
+        return False  # a common plane with an emergency still belongs in the main channel
+    return airline in FILTERED_COMBOS.get(ftype, []) or reg in FILTERED_REGS
 
 
 def is_excluded(flight):

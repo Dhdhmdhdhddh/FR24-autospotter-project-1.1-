@@ -82,20 +82,34 @@ def plane_icon(size, fill=None, outline=None):
 
 
 def fetch_photo(details):
-    """First FR24 (JetPhotos) picture for this aircraft, or None."""
-    images = ((details.get("aircraft") or {}).get("images") or {}).get("large") or []
+    """First FR24 (JetPhotos) picture as (image, photographer), or (None, None).
+    Uses the 'medium' size: it has no black bar baked in, so the credit is drawn by us."""
+    images = ((details.get("aircraft") or {}).get("images") or {}).get("medium") or []
     if not images:
-        return None
+        return None, None
     try:
         r = requests.get(images[0]["src"], timeout=15, headers={"User-Agent": "Mozilla/5.0"})
         r.raise_for_status()
-        return Image.open(io.BytesIO(r.content)).convert("RGB")
+        photo = Image.open(io.BytesIO(r.content)).convert("RGB")
+        return photo, images[0].get("copyright") or "Unknown photographer"
     except Exception as e:
         log.warning(f"Photo download failed: {e}")
-        return None
+        return None, None
 
 
-def render_card(flight, details, photo=None):
+def fade_strip(width, height, alpha):
+    """See-through dark strip: even on the left, fading to nothing on the right."""
+    solid = width // 3
+    row = [alpha if x < solid else round(alpha * (1 - (x - solid) / (width - solid)))
+           for x in range(width)]
+    mask = Image.new("L", (width, 1))
+    mask.putdata(row)
+    strip = Image.new("RGBA", (width, height), (20, 20, 30, 0))
+    strip.putalpha(mask.resize((width, height)))
+    return strip
+
+
+def render_card(flight, details, photo=None, credit=None):
     im = Image.new("RGB", (W, H), GREY)
     g = ImageDraw.Draw(im)
 
@@ -129,15 +143,17 @@ def render_card(flight, details, photo=None):
     text(93, 62, operator, 24, WHITE, max_width=W - 110)
     text(W - 20, 108, "FR24-autospotter", 17, "#d9b23c", True, "ra")
 
-    # photo: fill the width; if too tall, trim the TOP so the credit bar stays
+    # photo: fill the box, centre-cropped
     top, box_h = 140, 327
     g.rectangle([0, top, W, top + box_h], fill="#b7c3d0")
     if photo:
-        h = round(photo.height * W / photo.width)
-        p = photo.resize((W, h), Image.LANCZOS)
-        if h > box_h:
-            p = p.crop((0, h - box_h, W, h))
-        im.paste(p, (0, top + box_h - p.height))
+        scale = max(W / photo.width, box_h / photo.height)
+        p = photo.resize((round(photo.width * scale), round(photo.height * scale)), Image.LANCZOS)
+        left, upper = (p.width - W) // 2, (p.height - box_h) // 2
+        im.paste(p.crop((left, upper, left + W, upper + box_h)), (0, top))
+        if credit:
+            paste(fade_strip(400, 47, 110), 0, top + box_h - 47)
+            text(13, top + box_h - 24, f"© {credit}", 18, WHITE, anchor="lm", max_width=W - 30)
     else:
         paste(plane_icon(140, fill="#8795a5"), W // 2 - 70, top + 93)
 
@@ -208,9 +224,9 @@ def main():
                    if f.registration not in ("", "N/A") and f.altitude > 1000]
         for flight in flights[:5]:
             details = api.get_flight_details(flight)
-            photo = fetch_photo(details)
+            photo, credit = fetch_photo(details)
             if photo:
-                render_card(flight, details, photo).save("card.png")
+                render_card(flight, details, photo, credit).save("card.png")
                 print(f"card.png: {flight.aircraft_code} {flight.registration}")
                 return
     raise SystemExit("No live flight with a photo found")

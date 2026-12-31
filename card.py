@@ -289,7 +289,7 @@ def add_top10_strip(card, rank, viewers):
     """Lay the see-through '#1 Worldwide / Tracked by' strip over the top of the photo."""
     gold = "#e8bd45"
     out = card.convert("RGBA")
-    out.alpha_composite(Image.new("RGBA", (W, 51), (40, 40, 45, 170)), (0, 140))
+    out.alpha_composite(Image.new("RGBA", (W, 51), (64, 64, 64, 201)), (0, 140))
     out = out.convert("RGB")
     g = ImageDraw.Draw(out)
     mid, bold, plain = 166, font(24, True), font(24)

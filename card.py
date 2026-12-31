@@ -355,7 +355,7 @@ def recent_flights_bar(reg):
         for y in (32, 41):
             g.rectangle([x, y, x + 3, y + 3], fill=WHITE)
     g.text((124, 34), f"Recent {reg} flights", font=font(26, True), fill=WHITE, anchor="lm")
-    g.line([(541, 29), (551, 39), (561, 29)], fill=WHITE, width=3, joint="curve")
+    g.line([(541, 27), (551, 37), (561, 27)], fill=WHITE, width=2, joint="curve")
     return bar
 
 
@@ -386,8 +386,8 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
     im = Image.new("RGB", (W, H), GREY)
     g = ImageDraw.Draw(im)
 
-    def text(x, y, s, size, color=DARK, bold=False, anchor="la", max_width=None):
-        s, f = str(s), font(size, bold)
+    def text(x, y, s, size, color=DARK, bold=False, anchor="la", max_width=None, medium=False):
+        s, f = str(s), font(size, bold, medium)
         if max_width and g.textlength(s, f) > max_width:
             while s and g.textlength(s + "…", f) > max_width:
                 s = s[:-1]
@@ -398,8 +398,12 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         im.paste(icon, (x, y), icon)
 
     def pair(x, y, label, value, max_width):
-        text(x, y, label, 17, LABEL, True)
-        text(x, y + 28, value, 25, max_width=max_width)
+        text(x, y, label, 18, LABEL, medium=True)
+        text(x, y + 26, value, 25, max_width=max_width)
+
+    def label_note(x, y, label, note):
+        """Dark '(note)' after a label, e.g. AGE (Feb 1960)."""
+        text(x + g.textlength(label, font(18, medium=True)) + 11, y, f"({note})", 18, DARK, medium=True)
 
     aircraft = details.get("aircraft") or {}
     airport = details.get("airport") or {}
@@ -466,12 +470,12 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         iata = (a.get("code") or {}).get("iata") or "N/A"
         city = ((a.get("position") or {}).get("region") or {}).get("city") or "Not available"
         tz = a.get("timezone") or {}
-        text(cx, 482, iata, 76, anchor="ma")
-        text(cx, 568, city.upper(), 23, anchor="ma", max_width=270)
+        text(cx, 474, iata, 74, anchor="ma")
+        text(cx, 555, city.upper(), 23, anchor="ma", max_width=270)
         leg_time = (times.get("real") or {}).get("departure") if key == "origin" else \
             (times.get("estimated") or {}).get("arrival")
         if tz.get("offset") is not None or leg_time:  # unknown airport: its time is shown in UTC
-            text(cx, 600, timezone_label(tz), 17, "#999999", anchor="ma")
+            text(cx, 587, timezone_label(tz), 18, "#999999", anchor="ma", medium=True)
     g.line([290, 467, 290, 620], fill=WHITE, width=4)
     g.ellipse([254, 481, 326, 553], fill=WHITE)
     paste(plane_icon(52, fill=YELLOW), 264, 491)
@@ -488,37 +492,39 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
     def show_time(right, value):
         clock_part, _, half = value.partition(" ")
         if half:
-            text(right, 661, half, 18, anchor="rs")
-            right -= g.textlength(half, font(18)) + 6
+            text(right, 661, half, 15, anchor="rs")
+            right -= g.textlength(half, font(15)) + 3
         text(right, 661, clock_part, 30, anchor="rs")
 
     g.rectangle([0, 621, W, 680], fill="#dddddd")
     for line in ([0, 621, W, 621], [290, 621, 290, 680], [0, 680, W, 680]):
         g.line(line, fill=WHITE, width=4)
-    text(13, 638, "ACTUAL", 21, LABEL, True)
+    text(13, 638, "ACTUAL", 22, LABEL, medium=True)
     show_time(276, clock("real", "departure", "origin"))
-    text(305, 638, "ESTIMATED", 21, LABEL, True)
+    text(305, 638, "ESTIMATED", 22, LABEL, medium=True)
     show_time(566, clock("estimated", "arrival", "destination"))
 
     # aircraft block
+    g.rectangle([0, 683, 89, H], fill="#dcdcdc")
     g.line([91, 682, 91, H], fill=WHITE, width=4)
     paste(plane_icon(52, outline="#444444").rotate(90), 20, 704)
     model = (aircraft.get("model") or {}).get("text") or code
-    pair(118, 700, f"AIRCRAFT TYPE  ({code})", model, W - 140)
+    pair(118, 700, "AIRCRAFT TYPE", model, W - 140)
+    label_note(118, 700, "AIRCRAFT TYPE", code)
     g.line([118, 768, 556, 768], fill=WHITE, width=3)
     pair(118, 782, "REGISTRATION", flight.registration or "N/A", 220)
     country, iso = country_from_reg(flight.registration, aircraft.get("countryId"))
     flag = flag_image(iso)
     if flag:
-        text(350, 782, "COUNTRY OF REG.", 17, LABEL, True)
-        paste(flag, 350, 811)
+        text(350, 782, "COUNTRY OF REG.", 18, LABEL, medium=True)
+        paste(flag, 350, 806)
     else:
         pair(350, 782, "COUNTRY OF REG.", country, 215)
     pair(118, 857, "SERIAL NUMBER (MSN)", aircraft.get("msn") or "-", 220)
     pair(350, 857, "AGE", aircraft.get("age") or "-", 215)
     built = built_label(aircraft.get("born"))
     if built:
-        text(350 + g.textlength("AGE", font(17, True)) + 10, 857, f"({built})", 17, DARK, True)
+        label_note(350, 857, "AGE", built)
 
     # altitude block
     g.line([0, 930, W, 930], fill=WHITE, width=4)

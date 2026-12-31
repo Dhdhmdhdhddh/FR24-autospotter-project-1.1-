@@ -8,6 +8,7 @@ import glob
 import logging
 import subprocess
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import requests
@@ -17,6 +18,7 @@ log = logging.getLogger(__name__)
 
 W, H = 581, 1040
 FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
+LOGO = Path(__file__).with_name("fr24_wordmark.png")  # header wordmark
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
 
 # registration prefix -> (country, ISO code). Longest matching prefix wins.
@@ -274,7 +276,9 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
             x = badge(x, number, "#a9a9a9")
     badge(x, code, "#0b639c")
     text(93, 110, operator, 24, WHITE, anchor="lm", max_width=335)
-    text(560, 110, "FR24-autospotter", 15, "#d9b23c", True, "rm")
+    logo = Image.open(LOGO).convert("RGBA")
+    logo = logo.resize((114, round(114 * logo.height / logo.width)), Image.LANCZOS)
+    paste(logo, 446, 98)
     # star (decoration only)
     star = [(545, 55), (550, 65), (562, 66), (553, 74), (556, 86), (545, 80), (534, 86), (537, 74),
             (528, 66), (540, 65)]

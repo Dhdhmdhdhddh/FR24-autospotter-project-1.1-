@@ -1,17 +1,14 @@
 """
 Flight card image maker (Pillow). Not wired into the alerts yet.
-Demo: python card.py  ->  picks a live flight and writes card.png
+To make one from a flight ID, see replay.py.
 """
 
 import io
-import os
 import glob
-import asyncio
 import logging
 import subprocess
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -24,8 +21,6 @@ FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
 LOGO = Path(__file__).with_name("fr24_wordmark.png")  # header wordmark
 MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
-
-MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 # registration prefix -> (country, ISO code). Longest matching prefix wins.
 PREFIXES = {
@@ -248,15 +243,6 @@ def altitude_icon():
     return big.resize((95, 72), Image.LANCZOS)
 
 
-def built_label(born):
-    """'1960-02-01' -> 'Feb 1960'. FR24 sometimes only knows the year."""
-    parts = (born or "").split("-")
-    if not parts[0].isdigit() or int(parts[0]) == 0:
-        return None
-    month = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-    return f"{MONTHS[month - 1]} {parts[0]}" if 1 <= month <= 12 else parts[0]
-
-
 def fetch_photo(details):
     """First FR24 (JetPhotos) picture as (image, photographer), or (None, None).
     Uses the 'medium' size: it has no black bar baked in, so the credit is drawn by us."""
@@ -271,37 +257,6 @@ def fetch_photo(details):
     except Exception as e:
         log.warning(f"Photo download failed: {e}")
         return None, None
-
-
-async def _member_details(flight_id, username, password):
-    from fr24 import FR24
-    from fr24.grpc import FlightDetailsParams, flight_details
-    from fr24.proto import parse_data
-    from fr24.proto.v1_pb2 import FlightDetailsResponse
-    async with FR24() as fr24:
-        await fr24.login({"username": username, "password": password})
-        if fr24.http.auth is None:
-            raise RuntimeError("login not accepted")
-        query = FlightDetailsParams(flight_id=int(flight_id, 16), verbose=False)
-        response = await flight_details(fr24.http.client, query, fr24.http.grpc_headers)
-        response.raise_for_status()
-        info = parse_data(response.content, FlightDetailsResponse).unwrap().aircraft_info
-    known_age = info.ac_age or info.ac_birth_date
-    return {"msn": info.msn or None, "born": info.ac_birth_date or None,
-            "age": f"{info.ac_age} year{'' if info.ac_age == 1 else 's'}" if known_age else None}
-
-
-def member_details(flight_id):
-    """Serial number and age, which FR24 only sends to paying members.
-    Logs in once per call. Returns {} without a login, or if anything goes wrong."""
-    username, password = os.environ.get("FR24_USERNAME"), os.environ.get("FR24_PASSWORD")
-    if not (username and password):
-        return {}
-    try:
-        return asyncio.run(_member_details(flight_id, username, password))
-    except Exception as e:
-        log.warning(f"Member details unavailable: {type(e).__name__}")  # no message: it could hold login data
-        return {}
 
 
 def photo_dots(details):
@@ -328,19 +283,6 @@ def fade_strip(width, height, alpha):
     strip = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     strip.putalpha(mask.resize((width, height)))
     return strip
-
-
-def top10_entry(api, flight_id):
-    """(rank, viewers) if this flight is in FR24's 10 most tracked, else None."""
-    try:
-        rows = (api.get_most_tracked() or {}).get("data") or []
-    except Exception as e:
-        log.warning(f"Most-tracked lookup failed: {e}")
-        return None
-    for rank, row in enumerate(rows[:10], 1):
-        if row.get("flight_id") == flight_id:
-            return rank, row.get("clicks") or 0
-    return None
 
 
 def add_top10_strip(card, rank, viewers):
@@ -582,7 +524,7 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         pair(350, 782, "COUNTRY OF REG.", country, 215)
     pair(118, 857, "SERIAL NUMBER (MSN)", aircraft.get("msn") or "-", 220)
     pair(350, 857, "AGE", aircraft.get("age") or "-", 215)
-    built = built_label(aircraft.get("born"))
+    built = aircraft.get("built")
     if built:
         label_note(350, 857, "AGE", built)
 
@@ -595,37 +537,3 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
     if top10:
         out = add_top10_strip(out, *top10)
     return add_map_area(out)
-
-
-def demo_flights(api):
-    """Top 10 flights first (to show the strip), then some watched types."""
-    for row in ((api.get_most_tracked() or {}).get("data") or [])[:10]:
-        details = api.get_flight_details(SimpleNamespace(id=row["flight_id"]))
-        reg = (details.get("aircraft") or {}).get("registration")
-        for flight in api.get_flights(registration=reg) if reg else []:
-            if flight.id == row["flight_id"]:
-                yield flight, details
-    for ftype in ["A124", "IL76", "A310", "MD11", "K35R"]:
-        for flight in api.get_flights(aircraft_type=ftype)[:5]:
-            if flight.registration not in ("", "N/A"):
-                yield flight, api.get_flight_details(flight)
-
-
-def main():
-    from FlightRadarAPI import FlightRadar24API
-    api = FlightRadar24API()
-    for flight, details in demo_flights(api):
-        photo, credit = fetch_photo(details)
-        if photo:
-            top10 = top10_entry(api, flight.id)
-            member = member_details(flight.id)
-            details.setdefault("aircraft", {}).update({k: v for k, v in member.items() if v})
-            print(f"member details: msn={member.get('msn')} age={member.get('age')} born={member.get('born')}")
-            render_card(flight, details, photo, credit, top10).save("card.png")
-            print(f"card.png: {flight.aircraft_code} {flight.registration} top10={top10}")
-            return
-    raise SystemExit("No live flight with a photo found")
-
-
-if __name__ == "__main__":
-    main()

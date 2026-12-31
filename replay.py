@@ -128,15 +128,16 @@ def card_inputs(flight, moment):
     ident, aircraft = flight.get("identification") or {}, flight.get("aircraft") or {}
     plane = aircraft.get("identification") or {}
     model = aircraft.get("model") or {}
-    age = plane.get("age") or {}
+    age = plane.get("age") or {}  # filled in only when logged in, like the serial number
+    years = age.get("years")
     details = {
         "identification": ident, "airline": flight.get("airline"), "owner": flight.get("owner"),
         "airport": flight.get("airport"),
         "time": {"real": {"departure": flight_span(flight)[0]}, "estimated": {"arrival": landing_or_eta(flight)}},
         "aircraft": {"model": model, "hex": plane.get("modes"), "msn": plane.get("serialNo"),
                      "images": flight.get("aircraftImages") or {},
-                     "age": age.get("age") if isinstance(age, dict) else age,
-                     "born": age.get("date") if isinstance(age, dict) else None},
+                     "age": None if years is None else f"{years} year{'' if years == 1 else 's'}",
+                     "built": age.get("date")},
     }
     position = SimpleNamespace(
         id=ident.get("id"), callsign=ident.get("callsign") or "", aircraft_code=model.get("code"),
@@ -213,7 +214,8 @@ def main():
         if args.command == "card":
             moment, top10 = make_card(flight, args.time, args.out)
             print(f"{args.out}: {clock(moment, True)} UTC, top10={top10}")
-            print("FR24 plane info:", flight["aircraft"].get("identification"))
+            aircraft = card_inputs(flight, moment)[1]["aircraft"]
+            print(f"serial={aircraft['msn']} age={aircraft['age']} built={aircraft['built']}")
     except UserError as e:
         raise SystemExit(str(e))
 

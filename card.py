@@ -22,6 +22,7 @@ W, H = 581, 1040
 MAP_W = 1419  # map area right of the panel; 581 + 1419 = 2000, same as the app
 FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
 LOGO = Path(__file__).with_name("fr24_wordmark.png")  # header wordmark
+MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
 
 # registration prefix -> (country, ISO code). Longest matching prefix wins.
@@ -277,6 +278,9 @@ def add_map_area(card):
     """Widen the card with the map area on the right. Plain grey placeholder for now."""
     out = Image.new("RGB", (W + MAP_W, card.height), "#808080")
     out.paste(card, (0, 0))
+    logo = Image.open(MAP_LOGO).convert("RGBA")
+    logo = logo.resize((298, round(298 * logo.height / logo.width)), Image.LANCZOS)
+    out.paste(logo, (851, 60), logo)  # same spot as the app
     return out
 
 

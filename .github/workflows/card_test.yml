@@ -4,7 +4,7 @@ name: FR24 Card Test
 on:
   push:
     branches: [test]
-    paths: [card.py, fr24_wordmark.png, .github/workflows/card_test.yml]
+    paths: [card.py, fr24_wordmark.png, fr24_logo.png, .github/workflows/card_test.yml]
 
 permissions:
   contents: read

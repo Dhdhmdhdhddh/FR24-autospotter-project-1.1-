@@ -4,7 +4,9 @@ Demo: python card.py  ->  picks a live flight and writes card.png
 """
 
 import io
+import os
 import glob
+import asyncio
 import logging
 import subprocess
 from datetime import datetime, timezone, timedelta
@@ -48,6 +50,17 @@ def country_from_reg(reg, country_id=None):
         if reg.startswith(prefix):
             return PREFIXES[prefix]
     return "-", None
+
+
+def timezone_label(tz):
+    """'CET (UTC+01:00)' like the app, or 'UTC' when the airport is unknown."""
+    offset = tz.get("offset")
+    if offset is None:
+        return "UTC"
+    hours, minutes = divmod(abs(offset) // 60, 60)
+    utc = f"UTC{'-' if offset < 0 else '+'}{hours:02}:{minutes:02}"
+    abbr = tz.get("abbr") or ""
+    return f"{abbr} ({utc})" if abbr.isalpha() else utc
 
 
 def font(size, bold=False, medium=False):
@@ -117,6 +130,37 @@ def fetch_photo(details):
         return None, None
 
 
+async def _member_details(flight_id, username, password):
+    from fr24 import FR24
+    from fr24.grpc import FlightDetailsParams, flight_details
+    from fr24.proto import parse_data
+    from fr24.proto.v1_pb2 import FlightDetailsResponse
+    async with FR24() as fr24:
+        await fr24.login({"username": username, "password": password})
+        if fr24.http.auth is None:
+            raise RuntimeError("login not accepted")
+        query = FlightDetailsParams(flight_id=int(flight_id, 16), verbose=False)
+        response = await flight_details(fr24.http.client, query, fr24.http.grpc_headers)
+        response.raise_for_status()
+        info = parse_data(response.content, FlightDetailsResponse).unwrap().aircraft_info
+    known_age = info.ac_age or info.ac_birth_date
+    return {"msn": info.msn or None,
+            "age": f"{info.ac_age} year{'' if info.ac_age == 1 else 's'}" if known_age else None}
+
+
+def member_details(flight_id):
+    """Serial number and age, which FR24 only sends to paying members.
+    Logs in once per call. Returns {} without a login, or if anything goes wrong."""
+    username, password = os.environ.get("FR24_USERNAME"), os.environ.get("FR24_PASSWORD")
+    if not (username and password):
+        return {}
+    try:
+        return asyncio.run(_member_details(flight_id, username, password))
+    except Exception as e:
+        log.warning(f"Member details unavailable: {type(e).__name__}")  # no message: it could hold login data
+        return {}
+
+
 def fade_strip(width, height, alpha):
     """See-through dark strip: even on the left, fading to nothing on the right."""
     solid = width // 3
@@ -146,7 +190,7 @@ def add_top10_strip(card, rank, viewers):
     """Lay the see-through '#1 Worldwide / Tracked by' strip over the top of the photo."""
     gold = "#e8bd45"
     out = card.convert("RGBA")
-    out.alpha_composite(Image.new("RGBA", (W, 50), (40, 40, 45, 170)), (0, 141))
+    out.alpha_composite(Image.new("RGBA", (W, 51), (40, 40, 45, 170)), (0, 140))
     out = out.convert("RGB")
     g = ImageDraw.Draw(out)
     mid, bold, plain = 166, font(24, True), font(24)
@@ -319,8 +363,10 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         tz = a.get("timezone") or {}
         text(cx, 482, iata, 76, anchor="ma")
         text(cx, 568, city.upper(), 23, anchor="ma", max_width=270)
-        if tz.get("offsetHours"):
-            text(cx, 600, f"UTC{tz['offsetHours']}", 17, "#999999", anchor="ma")
+        leg_time = (times.get("real") or {}).get("departure") if key == "origin" else \
+            (times.get("estimated") or {}).get("arrival")
+        if tz.get("offset") is not None or leg_time:  # unknown airport: its time is shown in UTC
+            text(cx, 600, timezone_label(tz), 17, "#999999", anchor="ma")
     g.line([290, 467, 290, 620], fill=WHITE, width=4)
     g.ellipse([254, 481, 326, 553], fill=WHITE)
     paste(plane_icon(52, fill=YELLOW), 264, 491)
@@ -401,6 +447,9 @@ def main():
         photo, credit = fetch_photo(details)
         if photo:
             top10 = top10_entry(api, flight.id)
+            member = member_details(flight.id)
+            details.setdefault("aircraft", {}).update({k: v for k, v in member.items() if v})
+            print(f"member details: msn={member.get('msn')} age={member.get('age')}")
             render_card(flight, details, photo, credit, top10).save("card.png")
             print(f"card.png: {flight.aircraft_code} {flight.registration} top10={top10}")
             return

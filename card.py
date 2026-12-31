@@ -162,6 +162,23 @@ def member_details(flight_id):
         return {}
 
 
+def photo_dots(details):
+    """How many swipe dots the app shows: one per photo (3 at most) plus its 'upload yours' page."""
+    photos = ((details.get("aircraft") or {}).get("images") or {}).get("medium") or []
+    return min(len(photos), 3) + 1 if photos else 0
+
+
+def add_photo_dots(im, count, y=418):
+    """See-through white dots centred on the photo, the first one bright."""
+    size, gap, scale = 17, 33.6, 4  # drawn large then shrunk for smooth edges
+    for i in range(count):
+        dot = Image.new("L", (size * scale, size * scale))
+        ImageDraw.Draw(dot).ellipse([0, 0, size * scale - 1, size * scale - 1], fill=204 if i == 0 else 79)
+        dot = dot.resize((size, size), Image.LANCZOS)
+        x = W / 2 + (i - (count - 1) / 2) * gap
+        im.paste(WHITE, (round(x - size / 2), y - size // 2), dot)
+
+
 def fade_strip(width, height, alpha):
     """See-through dark strip: even on the left, fading to nothing on the right."""
     solid = width // 3
@@ -351,6 +368,8 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
         if credit:
             paste(fade_strip(400, 47, 110), 0, top + box_h - 47)
             text(13, top + box_h - 24, f"© {credit}", 18, WHITE, anchor="lm", max_width=W - 30)
+
+        add_photo_dots(im, photo_dots(details))
 
     # "open photo" button, bottom right of the photo (decoration only)
     bx, by = 532, top + box_h - 49

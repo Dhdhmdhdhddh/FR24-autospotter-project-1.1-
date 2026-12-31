@@ -157,6 +157,13 @@ def render_card(flight, details, photo=None, credit=None):
     else:
         paste(plane_icon(140, fill="#8795a5"), W // 2 - 70, top + 93)
 
+    # "open photo" button, bottom right of the photo (decoration only)
+    bx, by = 532, top + box_h - 49
+    g.line([(bx + 14, by + 3), (bx, by + 3), (bx, by + 33), (bx + 31, by + 33), (bx + 31, by + 19)],
+           fill=WHITE, width=3, joint="curve")
+    g.line([(bx + 14, by + 19), (bx + 31, by + 2)], fill=WHITE, width=3)
+    g.line([(bx + 20, by + 2), (bx + 32, by + 2), (bx + 32, by + 14)], fill=WHITE, width=3)
+
     # route
     for cx, key in ((145, "origin"), (437, "destination")):
         a = airport.get(key) or {}

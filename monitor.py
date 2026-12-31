@@ -595,6 +595,7 @@ def build_embed(flight, reason, image_cache=None, seen_aircraft=None):
     except Exception:
         pos_str = "N/A"
 
+    flight_id = getattr(flight, "id", None)
     fr24_link = get_fr24_link(flight)
     jp_link   = get_jetphotos_link(reg)
     ap_link   = get_aviationphoto_link(reg)
@@ -635,6 +636,7 @@ def build_embed(flight, reason, image_cache=None, seen_aircraft=None):
             {"name": "Position",          "value": pos_str,                                "inline": True},
             {"name": "First Seen",        "value": ts_str,                                 "inline": True},
             {"name": "Status",            "value": status,                                 "inline": True},
+            {"name": "Flight ID",         "value": f"`{flight_id}`" if flight_id else "N/A", "inline": True},
             {"name": "Links",             "value": " · ".join(links) if links else "N/A", "inline": False},
         ],
         "footer": {"text": f"FR24 Monitor • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"},

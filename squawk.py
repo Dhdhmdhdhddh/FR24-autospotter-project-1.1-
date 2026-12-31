@@ -176,6 +176,7 @@ def build_squawk_embed(flight):
             {"name": "Speed",        "value": spd_str,             "inline": True},
             {"name": "Position",     "value": pos_str,             "inline": True},
             {"name": "FR24 Live",    "value": f"[Track]({fr24_link})", "inline": True},
+            {"name": "Flight ID",    "value": f"`{flight_id}`" if flight_id else "N/A", "inline": True},
         ],
         "footer": {"text": f"FR24 Squawk Scanner • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"},
     }

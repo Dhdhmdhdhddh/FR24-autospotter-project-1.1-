@@ -22,8 +22,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-roboto fonts-liberation iso-flags-svg librsvg2-bin
-          pip install requests FlightRadarAPI Pillow
-      - run: python card.py
+          pip install requests FlightRadarAPI==1.7.1 Pillow "fr24[httpx]==0.4.2"
+      - name: Make a card
+        env:  # only used for the serial number and age, which FR24 keeps for members
+          FR24_USERNAME: ${{ secrets.FR24_USERNAME }}
+          FR24_PASSWORD: ${{ secrets.FR24_PASSWORD }}
+        run: python card.py
       - uses: actions/upload-artifact@v4
         with:
           name: card

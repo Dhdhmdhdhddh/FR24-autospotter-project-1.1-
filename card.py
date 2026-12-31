@@ -4,7 +4,9 @@ Demo: python card.py  ->  picks a live flight and writes card.png
 """
 
 import io
+import os
 import glob
+import asyncio
 import logging
 import subprocess
 from datetime import datetime, timezone, timedelta
@@ -126,6 +128,37 @@ def fetch_photo(details):
     except Exception as e:
         log.warning(f"Photo download failed: {e}")
         return None, None
+
+
+async def _member_details(flight_id, username, password):
+    from fr24 import FR24
+    from fr24.grpc import FlightDetailsParams, flight_details
+    from fr24.proto import parse_data
+    from fr24.proto.v1_pb2 import FlightDetailsResponse
+    async with FR24() as fr24:
+        await fr24.login({"username": username, "password": password})
+        if fr24.http.auth is None:
+            raise RuntimeError("login not accepted")
+        query = FlightDetailsParams(flight_id=int(flight_id, 16), verbose=False)
+        response = await flight_details(fr24.http.client, query, fr24.http.grpc_headers)
+        response.raise_for_status()
+        info = parse_data(response.content, FlightDetailsResponse).unwrap().aircraft_info
+    known_age = info.ac_age or info.ac_birth_date
+    return {"msn": info.msn or None,
+            "age": f"{info.ac_age} year{'' if info.ac_age == 1 else 's'}" if known_age else None}
+
+
+def member_details(flight_id):
+    """Serial number and age, which FR24 only sends to paying members.
+    Logs in once per call. Returns {} without a login, or if anything goes wrong."""
+    username, password = os.environ.get("FR24_USERNAME"), os.environ.get("FR24_PASSWORD")
+    if not (username and password):
+        return {}
+    try:
+        return asyncio.run(_member_details(flight_id, username, password))
+    except Exception as e:
+        log.warning(f"Member details unavailable: {type(e).__name__}")  # no message: it could hold login data
+        return {}
 
 
 def fade_strip(width, height, alpha):
@@ -414,6 +447,9 @@ def main():
         photo, credit = fetch_photo(details)
         if photo:
             top10 = top10_entry(api, flight.id)
+            member = member_details(flight.id)
+            details.setdefault("aircraft", {}).update({k: v for k, v in member.items() if v})
+            print(f"member details: msn={member.get('msn')} age={member.get('age')}")
             render_card(flight, details, photo, credit, top10).save("card.png")
             print(f"card.png: {flight.aircraft_code} {flight.registration} top10={top10}")
             return

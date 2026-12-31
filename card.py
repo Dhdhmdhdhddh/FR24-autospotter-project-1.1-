@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw, ImageFont
 log = logging.getLogger(__name__)
 
 W, H = 581, 1040
+MAP_W = 1419  # map area right of the panel; 581 + 1419 = 2000, same as the app
 FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
 LOGO = Path(__file__).with_name("fr24_wordmark.png")  # header wordmark
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
@@ -228,6 +229,13 @@ def assemble(card, flight, has_photo):
     return out
 
 
+def add_map_area(card):
+    """Widen the card with the map area on the right. Plain grey placeholder for now."""
+    out = Image.new("RGB", (W + MAP_W, card.height), "#808080")
+    out.paste(card, (0, 0))
+    return out
+
+
 def render_card(flight, details, photo=None, credit=None, top10=None):
     im = Image.new("RGB", (W, H), GREY)
     g = ImageDraw.Draw(im)
@@ -367,7 +375,9 @@ def render_card(flight, details, photo=None, credit=None, top10=None):
     pair(118, 948, "BAROMETRIC ALTITUDE", f"{flight.altitude:,} ft", 220)
     pair(350, 948, "VERTICAL SPEED", f"{flight.vertical_speed:+,} fpm" if flight.vertical_speed else "0 fpm", 215)
     out = assemble(im, flight, photo is not None)
-    return add_top10_strip(out, *top10) if top10 else out
+    if top10:
+        out = add_top10_strip(out, *top10)
+    return add_map_area(out)
 
 
 def demo_flights(api):

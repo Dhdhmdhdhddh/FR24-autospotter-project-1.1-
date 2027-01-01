@@ -19,24 +19,7 @@ MIDDLE = 2169  # of the card
 UNTIL = datetime(2017, 4, 1, tzinfo=timezone.utc).timestamp()  # flights from before this get the blue card
 PLANE = (1304, 640)  # where the app keeps the plane on the map
 CLOSEST, FARTHEST = 9.3, 6.5  # zoom; the closest one is from the real screenshot
-PINNED = 2000  # how busy an airport has to be for a pin, in FR24's list; matches a 2014 playback around MH370
-# flights where we know what FR24 really showed back then. MH370: from a 2014 screenshot and a recorded playback
-KNOWN = {"2d81a27": {
-    "photo": ("https://cdn.jetphotos.com/full/3/33625_1378597741.jpg", "Michael CYK", "Planespotters"),
-    "ahead": False,  # no line ahead of the plane
-    "model": "Boeing 777-2H6ER",
-    "scheduled": {"departure": 1394210100, "arrival": 1394231400},
-    "estimated": {"arrival": 1394212800},  # 01:20 makes no sense, but it's what FR24 showed; no countdown to it
-    "zero_from": 1394212835,  # FR24 showed 0 ft for the last two positions, the recording says 35,000
-    # the recording lacks these, so: (latitude, vertical speed, radar)
-    "readings": [
-        (2.93, 3072, "F-WMSA2"), (3.00, 3072, "F-WMSA2"), (3.08, 512, "F-WMSA2"), (3.16, 2560, "F-WMSA2"),
-        (3.25, 2816, "F-WMSA2"), (3.35, 2304, "F-WMSA2"), (3.45, 2432, "F-WMSA2"), (3.55, 1920, "F-WMSA2"),
-        (3.66, 2560, "F-WMSA2"), (3.77, 1536, "F-WMSA2"), (3.88, 1280, "F-WMSA2"), (4.00, 1536, "F-WMSA2"),
-        (4.07, 1280, "F-WMSA2"), (4.22, 1280, "T-WMSA8"), (4.33, 1152, "T-WMKP2"), (4.46, 2176, "T-WMKP2"),
-        (4.58, 1536, "T-WMKP2"), (4.70, 0, "T-WMKP2"), (4.79, 0, "T-WMKP2"), (4.94, 0, "F-WMKC1"),
-        (5.04, 0, "T-WMKN1"), (5.17, -128, "T-WMKN1"), (5.29, -128, "F-WMKC1"), (5.39, 0, "T-WMKN1"),
-        (5.53, -128, "F-WMKC1"), (5.65, 0, "F-WMKC1"), (6.97, 0, "F-WMKC1")]}}
+PINNED = 2000  # how busy an airport has to be for a pin, in FR24's list; matches a recorded 2014 playback
 LOOK = {"mapType": "terrain", "layerTypes": ["layerRoadmap"], "styles": [  # Google's colours of back then
     {"featureType": "water", "elementType": "geometry", "stylers": [{"color": "#b3d1ff"}]},
     {"featureType": "landscape", "elementType": "geometry", "stylers": [{"color": "#eeebdf"}]}]}
@@ -152,7 +135,7 @@ def draw_label(out, number, callsign, airline):
     g.text((1826, 222), airline, font=line, fill="white", anchor="ls")
 
 
-def draw_route(out, details, moment):
+def draw_route(out, details, moment, countdown=True):
     """Airports, times and the progress bar."""
     g = ImageDraw.Draw(out)
     airports = [details["airport"].get(k) or {} for k in ("origin", "destination")]
@@ -213,7 +196,6 @@ def draw_route(out, details, moment):
             g.line([(left, y), (min(stop, right), y)], fill=blue)
     face = font(23, True)
     real_start, arrival = real.get("departure"), due.get("arrival")
-    countdown = details["time"].get("countdown", True)
 
     def span(seconds):
         return f"{int(seconds) // 3600:02}:{int(seconds) % 3600 // 60:02}"
@@ -291,8 +273,9 @@ def draw_map(street_map, zoom, track, moment, details, spot, type_code, traffic=
 
 
 def render(flight, details, photo, credit, moment, track, street_map, zoom, spot, map_credit, climb=None, radar=None, site="JetPhotos", traffic=(), airports=(),
-           tracked=None, ahead=True):
-    """tracked: how many planes FR24 followed worldwide, for the counter at the bottom."""
+           tracked=None, ahead=True, countdown=True):
+    """tracked: how many planes FR24 followed worldwide, for the counter at the bottom.
+    ahead: the line to the destination. countdown: the time left until landing."""
     out = Image.new("RGB", SIZE, "black")
     picture, shown = draw_map(street_map, zoom, track, moment, details, spot, flight.aircraft_code, traffic, airports, ahead)
     out.paste(picture, (0, MAP_TOP))
@@ -307,7 +290,7 @@ def render(flight, details, photo, credit, moment, track, street_map, zoom, spot
     out.paste(frame, (0, 0), frame)
     draw_photo(out, photo, credit, site)
     draw_label(out, flight.number or flight.callsign, flight.callsign if flight.number else "", (details.get("airline") or {}).get("name") or "")
-    draw_route(out, details, moment)
+    draw_route(out, details, moment, countdown)
     draw_table(out, flight, details, climb, radar)
     return out.resize((2000, 1250), Image.LANCZOS)
 
@@ -331,21 +314,7 @@ def make(position, details, point, track, moment, surroundings, only_card=False)
         airports = [a for a in airports if (a.get("size") or 0) >= busy]
         street_map = flight_map.google_map(lat, lon, size, PLANE, zoom, **LOOK)
     picture, map_credit = street_map or (Image.new("RGB", size, "#e5e3df"), "")
-    images, site = (details["aircraft"]["images"] or {}).get("large") or [], "JetPhotos"
-    climb, radar = (point.get("verticalSpeed") or {}).get("fpm"), None
-    known = KNOWN.get(position.id) or {}
-    if known:
-        src, photographer, site = known["photo"]
-        images = [{"src": src, "copyright": photographer}]
-        details["aircraft"]["model"] = {**details["aircraft"]["model"], "text": known["model"]}
-        details["time"].update(scheduled=known["scheduled"], estimated=known["estimated"], countdown=False)
-        if point["timestamp"] >= known["zero_from"]:
-            position.altitude = 0
-        nearest = min(known["readings"], key=lambda reading: abs(reading[0] - point["latitude"]))
-        if abs(nearest[0] - point["latitude"]) < 0.1 or point["latitude"] > 5.6:  # nothing changed anymore after that
-            _, climb, radar = nearest
-    photo, credit = fetch_photo(images, moment)
+    photo, credit = fetch_photo((details["aircraft"]["images"] or {}).get("large") or [], moment)
     screen = render(position, details, photo, credit, moment, track, picture, zoom, ((lat, lon), PLANE), map_credit,
-                    climb=climb, radar=radar, traffic=traffic, airports=airports, site=site,
-                    ahead=known.get("ahead", True))
+                    climb=(point.get("verticalSpeed") or {}).get("fpm"), traffic=traffic, airports=airports)
     return screen.crop((1401, 93, 1986, 1141)) if only_card else screen

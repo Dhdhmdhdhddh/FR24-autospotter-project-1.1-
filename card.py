@@ -430,7 +430,7 @@ def tablet_notifications(moment, catalog):
 def add_tablet_bars(screen, moment):
     """The tablet's status bar, the app's bottom toolbar and the tablet's navigation bar."""
     local = datetime.fromtimestamp(moment, ZoneInfo(TABLET_TZ))
-    battery, _charging = tablet_battery(moment)  # made up, but always the same for the same moment
+    battery, charging = tablet_battery(moment)  # made up, but always the same for the same moment
     icons = Image.open(TABLET_ICONS).convert("RGBA")
     g = ImageDraw.Draw(screen)
     light = "#f0f0f0"
@@ -465,6 +465,13 @@ def add_tablet_bars(screen, moment):
     charged = shape.point(lambda v: 240 if v else 0)
     empty = round((20.5 - 0.16 * battery) * scale)
     shape.paste(charged.crop((0, empty, shape.width, shape.height)), (0, empty))
+    if charging:  # a bolt: white over the empty part, cut out of the full part
+        bolt = Image.new("L", shape.size)
+        corners = [(5.5, 6.3), (8.6, 6.3), (7.7, 9.6), (10.6, 10.1), (4.7, 17), (5.9, 12.7), (3.1, 11.8)]
+        ImageDraw.Draw(bolt).polygon([(x * scale, y * scale) for x, y in corners], fill=255)
+        colors = Image.new("L", shape.size, 250)
+        colors.paste(0, (0, empty, shape.width, shape.height))
+        shape.paste(colors, (0, 0), bolt)
     screen.paste((255, 255, 255), (1952, 9), shape.resize((14, 21), Image.LANCZOS))
 
     # app toolbar, with the soft shadow it casts on the panel

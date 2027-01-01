@@ -1,18 +1,23 @@
-"""The map side of the card: Google satellite picture, flight path and plane."""
+"""The map side of the card: Google satellite map, flight path and plane."""
 import colorsys
 import io
 import math
 import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import requests
 from PIL import Image, ImageDraw, ImageFilter
 
+from card import font
+
 WIDTH, HEIGHT = 1419, 1250  # the map area on the card
 PLANE_X, PLANE_Y = 419, 622  # the app keeps the plane mid-screen, which is left of centre in the map area
-GOOGLE_ZOOM = 9
-GOOGLE_SIZE = (640, 564)  # the widest Google allows; same shape as the map area
-SCALE = WIDTH / GOOGLE_SIZE[0]  # card pixels per Google pixel
-WORLD = 256 * 2 ** GOOGLE_ZOOM * SCALE  # card pixels around the whole world
+ZOOM = 9.737  # measured from the app: this much of the world fits on the screen
+WORLD = 256 * 2 ** ZOOM  # card pixels around the whole world
+TILE_ZOOM = 9  # Google's tiles come in whole zoom levels; double-size ones get shrunk to fit
+GOOGLE = "https://tile.googleapis.com"
+GOOGLE_LOGO = Path(__file__).with_name("google_logo.png")
 
 # height in feet -> hue, measured from the app at 9,275 ft and 24,000 ft, filled in between
 HUES = [(0, 55), (1000, 62), (3300, 100), (6500, 150), (9275, 168), (13000, 186), (16500, 205), (20000, 222),
@@ -50,35 +55,77 @@ def position_at(track, moment):
         east = (after["longitude"] - lon + 180) % 360 - 180  # the short way, also across the date line
         return lat + (after["latitude"] - lat) * part, lon + east * part, heading, feet
     if after and feet > 0:  # signal lost for a while: carry on straight ahead
-        miles = (before["speed"]["kts"] or 0) * silent / 3600
+        # single speeds jump around when the signal is poor, so use the average of the last few
+        recent = [p["speed"]["kts"] or 0 for p in track if p["timestamp"] <= moment][-5:]
+        miles = sum(recent) / len(recent) * silent / 3600
         lat += miles / 60 * math.cos(math.radians(heading))
         lon += miles / 60 * math.sin(math.radians(heading)) / max(math.cos(math.radians(lat)), 0.05)
     return lat, lon, heading, feet
 
 
-def google_picture(lat, lon):
-    """Satellite picture with the plane's position at PLANE_X, PLANE_Y. None if it can't be had."""
+def google_get(http, path, key, **params):
+    """One request to Google. Errors never include the address, because it contains the key."""
+    try:
+        if path == "/v1/createSession":
+            r = http.post(GOOGLE + path, params={"key": key}, json=params, timeout=20)
+        else:
+            r = http.get(GOOGLE + path, params={**params, "key": key}, timeout=20)
+    except requests.RequestException as e:
+        raise RuntimeError(type(e).__name__) from None
+    if not r.ok:
+        raise RuntimeError(f"{r.status_code} {r.text[:300]}".replace(key, "***"))
+    return r
+
+
+def google_map(lat, lon):
+    """(satellite map with the plane's position at PLANE_X, PLANE_Y, copyright line), or None."""
     key = os.environ.get("GOOGLE_MAPS_KEY", "").strip()
     if not key:
         print("No Google map: GOOGLE_MAPS_KEY isn't set")
         return None
-    x, y = to_world(lat, lon)
-    center = to_lat_lon(x + WIDTH / 2 - PLANE_X, y + HEIGHT / 2 - PLANE_Y)
+    left, top = to_world(lat, lon)
+    left, top = left - PLANE_X, top - PLANE_Y
+    count = 2 ** TILE_ZOOM
+    size = WORLD / count  # card pixels per tile
+    columns = range(math.floor(left / size), math.floor((left + WIDTH) / size) + 1)
+    rows = range(max(math.floor(top / size), 0), min(math.floor((top + HEIGHT) / size), count - 1) + 1)
     try:
-        r = requests.get("https://maps.googleapis.com/maps/api/staticmap", timeout=20, params={
-            "center": f"{center[0]:.6f},{center[1]:.6f}", "zoom": GOOGLE_ZOOM, "scale": 2, "maptype": "hybrid",
-            "size": f"{GOOGLE_SIZE[0]}x{GOOGLE_SIZE[1]}", "format": "png", "key": key})
-    except requests.RequestException as e:
-        print(f"Google map failed: {type(e).__name__}")  # only the type: the full text contains the key
+        with requests.Session() as http, ThreadPoolExecutor(8) as pool:
+            session = google_get(http, "/v1/createSession", key, mapType="satellite", layerTypes=["layerRoadmap"],
+                                 language="en-US", region="US", scale="scaleFactor2x", highDpi=True).json()["session"]
+
+            def tile(spot):
+                column, row = spot
+                r = google_get(http, f"/v1/2dtiles/{TILE_ZOOM}/{column % count}/{row}", key, session=session)
+                return spot, Image.open(io.BytesIO(r.content)).convert("RGB")
+
+            tiles = dict(pool.map(tile, [(c, r) for c in columns for r in rows]))
+            north, west = to_lat_lon(left, top)
+            south, east = to_lat_lon(left + WIDTH, top + HEIGHT)
+            credit = google_get(http, "/tile/v1/viewport", key, session=session, zoom=TILE_ZOOM, north=north,
+                                south=south, east=east, west=west).json().get("copyright") or "Map data ©Google"
+    except (RuntimeError, KeyError, ValueError, OSError) as e:
+        print(f"Google map failed: {e}")
         return None
-    if not r.ok or not r.headers.get("content-type", "").startswith("image/") or "X-Staticmap-API-Warning" in r.headers:
-        print(f"Google map failed: {r.status_code} {'' if r.ok else r.text[:200].replace(key, '***')}")
-        if not r.ok:
-            if not (key.startswith("AIza") and len(key) == 39):
-                print("The key doesn't have the usual shape: AIza..., 39 characters")
-            return None
-    print(f"Google map: {len(r.content) // 1024} KB")
-    return Image.open(io.BytesIO(r.content)).convert("RGB").resize((WIDTH, HEIGHT), Image.LANCZOS)
+    side = next(iter(tiles.values())).width
+    sheet = Image.new("RGB", (len(columns) * side, len(rows) * side), "#1b2b4b")
+    for (column, row), picture in tiles.items():
+        sheet.paste(picture, ((column - columns[0]) * side, (row - rows[0]) * side))
+    k = side / size  # tile pixels per card pixel
+    x, y = (left - columns[0] * size) * k, (top - rows[0] * size) * k
+    view = sheet.transform((round(WIDTH * k), round(HEIGHT * k)), Image.AFFINE, (1, 0, x, 0, 1, y), Image.BICUBIC)
+    print(f"Google map: {len(tiles)} tiles")
+    return view.resize((WIDTH, HEIGHT), Image.LANCZOS), credit
+
+
+def add_credit(picture, credit):
+    """Google's logo and copyright line, which have to stay on the map. Same spots as the app."""
+    logo = Image.open(GOOGLE_LOGO)
+    picture.paste(logo, (11, 1120), logo)
+    layer = Image.new("RGBA", picture.size, (0, 0, 0, 0))
+    ImageDraw.Draw(layer).text((WIDTH - 2, HEIGHT - 6), credit, font=font(20), fill=(235, 235, 235, 215), anchor="rs",
+                               stroke_width=2, stroke_fill=(40, 40, 40, 150))
+    picture.paste(layer, (0, 0), layer)
 
 
 QUADS = {"K35R", "K35E", "C135", "R135", "E3TF", "E3CF", "E6", "B703", "B52", "A124", "A225", "A342", "A343", "A345", "A346",
@@ -128,7 +175,7 @@ def plane_picture(type_code, heading):
 def draw_map(track, moment, type_code):
     """The finished map area, or the path on plain grey if there is no Google picture."""
     lat, lon, heading, feet = position_at(track, moment)
-    picture = google_picture(lat, lon) or Image.new("RGB", (WIDTH, HEIGHT), "#808080")
+    picture, credit = google_map(lat, lon) or (Image.new("RGB", (WIDTH, HEIGHT), "#808080"), None)
     home_x, home_y = to_world(lat, lon)
 
     def place(la, lo):
@@ -152,4 +199,6 @@ def draw_map(track, moment, type_code):
     picture.paste(path, (0, 0), path)
     plane = plane_picture(type_code, heading)
     picture.paste(plane, (PLANE_X - plane.width // 2, PLANE_Y - plane.height // 2), plane)
+    if credit:
+        add_credit(picture, credit)
     return picture

@@ -31,11 +31,15 @@ async def _fetch(flight_id):
     from fr24.json import PlaybackParams, playback
     username, password = os.environ.get("FR24_USERNAME"), os.environ.get("FR24_PASSWORD")
     async with FR24() as fr24:
-        if username and password:
+        for attempt in range(2 if username and password else 0):
             try:
                 await fr24.login({"username": username, "password": password})
-            except Exception as e:  # still works without, just not as far back
-                print(f"FR24 login failed: {type(e).__name__}")
+                break
+            except Exception as e:  # still works without, just no serial number and age
+                code = getattr(getattr(e, "response", None), "status_code", "")
+                print(f"FR24 login failed: {type(e).__name__} {code}")
+                if attempt == 0:
+                    await asyncio.sleep(8)
         http = fr24.http
         return await playback(http.client, PlaybackParams(flight_id=flight_id), http.json_headers, http.auth)
 

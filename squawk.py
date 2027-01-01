@@ -18,7 +18,7 @@ from fr24.grpc import LiveFeedParams, live_feed
 from fr24.proto import parse_data
 from fr24.proto.v1_pb2 import LiveFeedResponse
 
-from discord_utils import send_discord
+from discord_utils import card_button, send_discord
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
@@ -199,7 +199,8 @@ def main():
 
     for flight in flights:
         embed = build_squawk_embed(flight)
-        send_discord(DISCORD_WEBHOOK_SQUAWK, content="@", embed=embed)
+        send_discord(DISCORD_WEBHOOK_SQUAWK, content="@", embed=embed,
+                     buttons=[card_button(flight.id, time.time())] if getattr(flight, "id", None) else None)
         time.sleep(1.5)
 
     record_squawks(flights)

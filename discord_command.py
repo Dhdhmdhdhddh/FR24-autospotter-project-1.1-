@@ -6,11 +6,12 @@ import os
 import requests
 
 import replay
+from discord_utils import button_rows, card_button
 
 
-def reply(target, text, image=None):
+def reply(target, text, image=None, buttons=()):
     """target is '<application id>/<interaction token>'. Discord accepts it for 15 minutes."""
-    payload = {"content": text, "allowed_mentions": {"parse": []}}
+    payload = {"content": text, "allowed_mentions": {"parse": []}, "components": button_rows(list(buttons))}
     files = {"payload_json": (None, json.dumps(payload), "application/json")}
     if image:
         files["files[0]"] = ("card.png", open(image, "rb"), "image/png")
@@ -20,12 +21,15 @@ def reply(target, text, image=None):
 
 
 def run(command, flight_id, when):
-    """(text, image path or None) for one command."""
+    """(text, image path or None, buttons) for one command."""
     flight = replay.fetch_flight(flight_id, login=command == "cardmake")
     if command == "idcheck":
-        return f"{replay.info_text(flight)}\nID: `{flight_id.lower()}`", None
+        takeoff, landing = replay.flight_span(flight)
+        button = (card_button(flight_id.lower(), (takeoff + landing) / 2, "Make card (mid-flight)") if landing else
+                  card_button(flight_id.lower(), flight["track"][-1]["timestamp"]))
+        return f"{replay.info_text(flight)}\nID: `{flight_id.lower()}`", None, [button]
     moment, _ = replay.make_card(flight, when, "card.png")
-    return f"`{flight_id.lower()}` at {replay.clock(moment, True)} UTC", "card.png"
+    return f"`{flight_id.lower()}` at {replay.clock(moment, True)} UTC", "card.png", []
 
 
 def main():
@@ -35,14 +39,14 @@ def main():
     target = inputs["reply_to"]
     print(f"::add-mask::{target.split('/')[-1]}")
     try:
-        text, image = run(inputs["command"], inputs["flight_id"], inputs.get("time"))
+        text, image, buttons = run(inputs["command"], inputs["flight_id"], inputs.get("time"))
     except replay.UserError as e:
-        text, image = str(e), None
+        text, image, buttons = str(e), None, []
     except Exception as e:
         print(f"Failed: {type(e).__name__}")
         reply(target, "Something went wrong making that. Try again in a minute.")
         raise SystemExit(1)
-    reply(target, text, image)
+    reply(target, text, image, buttons)
 
 
 if __name__ == "__main__":

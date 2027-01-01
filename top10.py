@@ -1,10 +1,11 @@
 import os
 import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 from fr24 import FR24
 
-from discord_utils import send_discord
+from discord_utils import card_button, send_discord
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
@@ -42,7 +43,7 @@ def main():
 
     log.info(f"Raw first flight: {flights[0] if flights else 'empty'}")
 
-    lines = []
+    lines, buttons = [], []
     for i, flight in enumerate(flights[:10], 1):
         try:
             callsign    = flight.get("callsign") or flight.get("flight_number") or "N/A"
@@ -71,6 +72,7 @@ def main():
 
             if flight_id:
                 line += f" · ID `{flight_id}`"
+                buttons.append(card_button(flight_id, time.time(), label=i, private=True))
 
             lines.append(line)
         except Exception:
@@ -83,7 +85,7 @@ def main():
         "footer": {"text": f"FR24 Monitor • {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"},
     }
 
-    send_discord(DISCORD_WEBHOOK_TOP10, embed=embed)
+    send_discord(DISCORD_WEBHOOK_TOP10, embed=embed, buttons=buttons)
     log.info("Done.")
 
 

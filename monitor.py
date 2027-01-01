@@ -654,7 +654,7 @@ def build_embed(flight, reason, image_cache=None, seen_aircraft=None):
 
 def send_flight(flight, reason, webhook_url, image_cache=None, seen_aircraft=None):
     embed   = build_embed(flight, reason, image_cache=image_cache, seen_aircraft=seen_aircraft)
-    content = "@everyone 🚨 Rare aircraft detected!" if reason == "rare" else None
+    content = "🚨 Rare aircraft detected!" if reason == "rare" else None
     flight_id = getattr(flight, "id", None)
     sent = send_discord(webhook_url, content=content, embed=embed,
                         buttons=[card_button(flight_id, time.time())] if flight_id else None)

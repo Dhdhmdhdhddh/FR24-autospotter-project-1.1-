@@ -59,7 +59,7 @@ def send_discord(webhook_url, content=None, embed=None, embeds=None, buttons=Non
     If it can't, the webhook posts it without them."""
     if not webhook_url:
         return False
-    payload = {}
+    payload = {"allowed_mentions": {"parse": []}}  # never ping anyone
     if content:
         payload["content"] = content
     if embed:

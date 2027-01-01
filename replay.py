@@ -299,8 +299,9 @@ def info_text(flight):
     ])
 
 
-def make_card(flight, when, path, top10="look up"):
-    """top10: (rank, viewers), None for no viewers bar, or "look up" to ask the top 10 channel."""
+def make_card(flight, when, path, top10="look up", only_card=False):
+    """only_card: just the panel, without the map.
+    top10: (rank, viewers), None for no viewers bar, or "look up" to ask the top 10 channel."""
     moment = pick_moment(flight, when)
     position, details = card_inputs(flight, moment)
     photo, credit = card.fetch_photo(details)
@@ -308,10 +309,12 @@ def make_card(flight, when, path, top10="look up"):
     if top10 == "look up":
         top10 = top10_at(position.id, moment, details["aircraft"]["model"].get("text") if unnamed else None,
                          city(details["airport"], "origin") if unnamed else None)
-    edges = flight_map.view_edges(*flight_map.position_at(flight["track"], moment)[:2], margin=300)
-    traffic, airports = asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"]))
-    map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code, position.id, traffic, airports)
-    card.render_card(position, details, photo, credit, top10, moment, map_picture).save(path)
+    map_picture = None
+    if not only_card:
+        edges = flight_map.view_edges(*flight_map.position_at(flight["track"], moment)[:2], margin=300)
+        traffic, airports = asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"]))
+        map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code, position.id, traffic, airports)
+    card.render_card(position, details, photo, credit, top10, moment, map_picture, only_card).save(path)
     return moment, top10
 
 

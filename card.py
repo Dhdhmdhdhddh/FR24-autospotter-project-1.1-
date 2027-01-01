@@ -499,7 +499,9 @@ def add_tablet_bars(screen, moment):
     return screen
 
 
-def render_card(flight, details, photo=None, credit=None, top10=None, moment=None, map_picture=None):
+def render_card(flight, details, photo=None, credit=None, top10=None, moment=None, map_picture=None,
+                only_card=False):
+    """The whole tablet screen, or with only_card just the panel without the map and the tablet's bars."""
     im = Image.new("RGB", (W, H), GREY)
     g = ImageDraw.Draw(im)
 
@@ -651,4 +653,6 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
     out = assemble(im, flight, photo is not None)
     if top10:
         out = add_top10_strip(out, *top10)
+    if only_card:
+        return out.crop((0, 38, W, 1090))  # the status bar's space at the top isn't needed
     return add_tablet_bars(add_map_area(out, map_picture), moment or time.time())

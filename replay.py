@@ -288,7 +288,7 @@ def card_inputs(flight, moment):
     age = plane.get("age") or {}  # filled in only when logged in, like the serial number
     years = years_old(age, moment)
     details = {
-        "identification": ident, "airline": flight.get("airline") or (
+        "squawk": str(point.get("squawk") or "").zfill(4), "identification": ident, "airline": flight.get("airline") or (
             None if flight.get("owner") else airline_from_callsign(ident.get("callsign"))), "owner": flight.get("owner"),
         "airport": {**(flight.get("airport") or {}), "diverted_to": diverted_to(flight)},
         "time": {"real": {"departure": (flight.get("timetable") or {}).get("departure") or departure(flight)}, "estimated": {"arrival": landing_or_eta(flight) or (flight.get("timetable") or {}).get("arrival")},
@@ -383,7 +383,8 @@ def make_card(flight, when, path, top10="look up", only_card=False):
     if not only_card:
         edges = flight_map.view_edges(*flight_map.position_at(flight["track"], moment)[:2], margin=300)
         traffic, airports = asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"]))
-        map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code, position.id, traffic, airports)
+        map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code, position.id, traffic, airports,
+                                          position.callsign if details["squawk"] in card.EMERGENCY_SQUAWKS else None)
     card.render_card(position, details, photo, credit, top10, moment, map_picture, only_card).save(path)
     return moment, top10
 

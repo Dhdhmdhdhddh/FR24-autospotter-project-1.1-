@@ -32,6 +32,7 @@ NO_PHOTO = Path(__file__).with_name("no_photo.png")  # the app's "Aircraft photo
 NOTIFICATION_ICONS = Path(__file__).with_name("notification_icons")  # the catalog: drop in a 33x28 PNG to add one
 MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
+EMERGENCY_SQUAWKS = ("7500", "7600", "7700")  # get a red badge
 RED = "#de5656"  # the diverting bar
 DELAY_COLORS = {"green": "#6cc878", "yellow": YELLOW, "red": "#e95c0c"}  # the dot by the arrival time
 
@@ -675,7 +676,9 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
         x += g.textlength(title, font(34.5, True)) + 9
         if number and number != title:
             x = badge(x, number, "#d5d3d4", "#4f4f4f")
-    badge(x, code, "#0b639c")
+    x = badge(x, code, "#0b639c")
+    if details.get("squawk") in EMERGENCY_SQUAWKS:
+        badge(x, details["squawk"], "#d73737")
     text(93, 110 - up, operator, 23.3, WHITE, anchor="lm", max_width=335)
     if flown_by:
         text(93, 132, f"Operated by {flown_by}", 23.3, "#dadada", anchor="lm", max_width=345)

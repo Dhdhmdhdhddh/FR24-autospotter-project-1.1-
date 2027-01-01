@@ -408,13 +408,24 @@ def tablet_battery(moment):
 
 
 def tablet_notifications(moment, catalog):
-    """Three icons. Every half hour a new one comes in at the front and the last one drops off."""
+    """(icons, whether there are more). A new one comes in at the front every half hour, until they get cleared.
+
+    Two icons are always there and come last, so they only show when there's room."""
+    def hour(half_hour):
+        return datetime.fromtimestamp(half_hour * 1800, ZoneInfo(TABLET_TZ)).hour
+
     def arrived(half_hour):
-        hour = datetime.fromtimestamp(half_hour * 1800, ZoneInfo(TABLET_TZ)).hour
-        possible = [p for p in catalog if ICON_HOURS.get(p.stem, (0, 24))[0] <= hour < ICON_HOURS.get(p.stem, (0, 24))[1]]
+        possible = [p for p in catalog if ICON_HOURS.get(p.stem, (0, 24))[0] <= hour(half_hour) < ICON_HOURS.get(p.stem, (0, 24))[1]]
         return random.Random(f"icon {half_hour}").choice(possible)
 
-    return [arrived(int(moment // 1800) - age) for age in range(3)]
+    def cleared(half_hour):  # not while asleep
+        return not 4 <= hour(half_hour) < 10 and random.Random(f"clear {half_hour}").random() < 0.12
+
+    now, new = int(moment // 1800), []
+    while len(new) < 3 and not cleared(now - len(new)):
+        new.append(arrived(now - len(new)))
+    icons = new + sorted((NOTIFICATION_ICONS / "always").glob("*.png"))
+    return icons[:3], len(icons) > 3
 
 
 def add_tablet_bars(screen, moment):
@@ -436,12 +447,14 @@ def add_tablet_bars(screen, moment):
     x += g.textlength(clock, font(25)) + 18
     g.text((x, 28), day, font=font(25), fill=light, anchor="ls")
     x = round(x + g.textlength(day, font(25)) + 14)
-    # three from the catalog, repeats allowed like on the real tablet, then a dot for "more"
-    for path in tablet_notifications(moment, sorted(NOTIFICATION_ICONS.glob("*.png"))):
+    # up to three, repeats allowed like on the real tablet, then a dot for "more"
+    notifications, more = tablet_notifications(moment, sorted(NOTIFICATION_ICONS.glob("*.png")))
+    for path in notifications:
         part = Image.open(path).convert("RGBA")
         screen.paste(part, (x, 6), part)
         x += 33
-    g.ellipse([x + 11, 16, x + 17, 22], fill=light)
+    if more:
+        g.ellipse([x + 11, 16, x + 17, 22], fill=light)
 
     # status bar, right: sound off, location, wifi, battery
     level = f"{battery}%"

@@ -18,7 +18,7 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 14  # Discord takes answers for 15; only hunting for an old flight is this slow
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

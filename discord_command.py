@@ -22,10 +22,10 @@ def reply(target, text, image=None, buttons=()):
         raise SystemExit(f"Discord refused the reply: {r.status_code}")
 
 
-def run(command, flight_id, when):
+def run(command, flight_id, when, say=print):
     """(text, image path or None, buttons) for one command."""
     if command == "findflight":  # here flight_id is a flight number, and when a date with maybe a time
-        text, buttons = findflight.find(flight_id, when)
+        text, buttons = findflight.find(flight_id, when, say)
         return text, None, buttons
     flight = replay.fetch_flight(flight_id, login=command == "cardmake")
     if command == "idcheck":
@@ -64,7 +64,8 @@ def main():
     target = inputs["reply_to"]
     print(f"::add-mask::{target.split('/')[-1]}")
     try:
-        text, image, buttons = run(inputs["command"], inputs["flight_id"], inputs.get("time"))
+        text, image, buttons = run(inputs["command"], inputs["flight_id"], inputs.get("time"),
+                                   lambda message: reply(target, message))
     except replay.UserError as e:
         text, image, buttons = str(e), None, []
     except Exception as e:

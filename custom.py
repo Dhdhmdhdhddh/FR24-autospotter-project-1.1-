@@ -57,24 +57,26 @@ async def _look_up(registration, want_airports):
     return plane, airports
 
 
-def find_airport(code, airports):
-    """'ZRH' or 'LSZH' -> the airport in the shape a recording has it."""
-    code = code.upper()
+def find_airport(text, airports):
+    """'ZRH' or 'LSZH' -> the airport in the shape a recording has it. Anything else is a made-up one without a
+    place on the map: 'MOON Crater City' -> MOON in Crater City. A name after a real code replaces its city."""
+    code, _, city = text.partition(" ")
+    code, city = code.upper(), city.strip()
     a = next((a for a in airports if code in (a["iata"], a["icao"])), None)
     if not a:
-        raise UserError(f"I don't know the airport {code}. Use its code, like ZRH or LSZH.")
+        return {"name": city or code, "code": {"iata": code, "icao": code}, "position": {"region": {"city": city or code}}}
     return {"name": a["name"], "code": {"iata": a["iata"], "icao": a["icao"]}, "timezone": a["timezone"],
-            "position": {"latitude": a["lat"], "longitude": a["lon"], "region": {"city": a["city"]}}}
+            "position": {"latitude": a["lat"], "longitude": a["lon"], "region": {"city": city or a["city"]}}}
 
 
-def number(options, name, low, high, what):
-    """A whole number from a box, or None if it was left empty. '35,000 ft' works too."""
+def number(options, name, what):
+    """Any whole number from a box, or None if it was left empty. '35,000 ft' works too."""
     text = options.get(name)
     if not text:
         return None
-    match = re.fullmatch(r"([+-]?\d+)\s*(ft|kts|kt|fpm|%|°)?", text.replace(",", "").strip(), re.I)
-    if not match or not low <= int(match.group(1)) <= high:
-        raise UserError(f"{what} has to be a number from {low:,} to {high:,}.")
+    match = re.fullmatch(r"([+-]?\d{1,15})(\.\d+)?\s*(ft|kts|kt|fpm|%|°)?", text.replace(",", "").strip(), re.I)
+    if not match:
+        raise UserError(f"{what} has to be a number.")
     return int(match.group(1))
 
 
@@ -167,29 +169,25 @@ def read_viewers(text):
         return "look up"
     if text.strip().lower() in ("none", "no", "-"):
         return None
-    match = re.fullmatch(r"\s*#?(\d{1,5})[\s,/]+([\d,.]+)\s*", text)
+    match = re.fullmatch(r"\s*#?(-?\d{1,15})[\s,/]+(-?\d[\d,.]{0,20})\s*", text)
     if not match:
         raise UserError("Write the viewers like 1 6771: the rank, then how many are watching.")
-    return int(match.group(1)), int(re.sub(r"\D", "", match.group(2)))
+    return int(match.group(1)), int(re.sub(r"[,.]", "", match.group(2)))
 
 
 def prepare(flight_id, when, options):
     """(flight, moment, top10, battery) for replay.make_card."""
     o = {k: str(v).strip() for k, v in options.items() if str(v or "").strip()}
-    altitude = number(o, "altitude", 0, 99999, "The altitude")
-    speed = number(o, "speed", 0, 3000, "The speed")
-    climb = number(o, "vertical_speed", -30000, 30000, "The vertical speed")
-    heading = number(o, "heading", 0, 360, "The heading")
-    battery = number(o, "battery", 0, 100, "The battery")
+    altitude = number(o, "altitude", "The altitude")
+    speed = number(o, "speed", "The speed")
+    climb = number(o, "vertical_speed", "The vertical speed")
+    heading = number(o, "heading", "The heading")
+    battery = number(o, "battery", "The battery")
     squawk, place = o.get("squawk"), read_position(o.get("position"))
-    if squawk and not re.fullmatch(r"[0-7]{4}", squawk):
-        raise UserError("A squawk is four digits from 0 to 7, like 7700.")
     planned, real = pair_of_times(o.get("scheduled"), "the scheduled times"), pair_of_times(o.get("actual"), "the actual times")
     if planned[0] is not None and planned[1] is None:
         raise UserError("The scheduled times need both: departure and arrival, like 11:05 13:10.")
     top10 = read_viewers(o.get("viewers"))
-    if not flight_id and not (o.get("from") and o.get("to")) and not place:
-        raise UserError("Give me a flight ID as the base, or at least **from** and **to**, or a **position**.")
 
     base = replay.fetch_flight(flight_id) if flight_id else None
     moment = replay.pick_moment(base, when) if base else made_up_moment(when)
@@ -253,15 +251,16 @@ def prepare(flight_id, when, options):
         here = now[:2]
         point["heading"] = now[2]
     else:
-        here = place or along(start, end, 0.5)
-        point["heading"] = bearing(here, end) if end else bearing(start, here) if start else 0
+        here = place or (along(start, end, 0.5) if start and end else start or end or (0, 0))  # (0, 0): off Africa
+        point["heading"] = bearing(here, end) if end and end != here else bearing(start, here) if start else 0
     point.update(latitude=here[0], longitude=here[1], timestamp=moment)
     for value, key, unit in ((altitude, "altitude", "feet"), (speed, "speed", "kts"), (climb, "verticalSpeed", "fpm")):
         if value is not None:
             point[key] = {**(point.get(key) or {}), unit: value}
     if heading is not None:
-        point["heading"] = heading % 360
-    point["heading"] = round(point["heading"]) % 360
+        point["heading"] = heading  # even 999
+    else:
+        point["heading"] = round(point["heading"]) % 360
     if squawk:
         point["squawk"] = squawk
     knots = point["speed"]["kts"] or 0
@@ -271,12 +270,14 @@ def prepare(flight_id, when, options):
     new_way = not base or place or o.get("from")
     if real[0] is not None:
         table["departure"] = last_before(real[0], moment)
-    elif not base:
+    elif base:
+        table["departure"] = table.get("departure") or replay.departure(base)  # before the height is changed
+    else:
         table["departure"] = moment - max((replay.distance(start, here) / max(knots, 100) * 3600 if start else 3600) + 600, 300)
     if real[1] is not None:
         arrival = next_after(real[1], moment)
     elif not base or place or o.get("to") or o.get("diverted_to"):
-        arrival = moment + replay.distance(here, end) / max(knots, 100) * 3600 + 300 if end else None
+        arrival = moment + replay.distance(here, end) / max(knots, 100) * 3600 + 300 if end else moment + 3600 if ends.get("destination") else None
     else:
         arrival = None
     if arrival:

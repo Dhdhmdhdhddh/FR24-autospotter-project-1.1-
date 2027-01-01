@@ -1,0 +1,36 @@
+name: FR24 Discord Command
+
+# Woken up by the Cloudflare listener (worker/worker.js) when someone uses /idcheck or /cardmake.
+on:
+  workflow_dispatch:
+    inputs:
+      command: {description: "idcheck or cardmake", required: true}
+      flight_id: {description: "FR24 flight ID", required: true}
+      time: {description: "UTC time, like 07:30", required: false}
+      reply_to: {description: "Where to send the answer", required: true}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install fonts and flags
+        if: inputs.command == 'cardmake'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-roboto fonts-liberation iso-flags-svg librsvg2-bin
+      - name: Install libraries
+        run: pip install -q requests FlightRadarAPI==1.7.1 Pillow "fr24[httpx]==0.4.2"
+      - name: Run the command
+        env:
+          FR24_USERNAME: ${{ secrets.FR24_USERNAME }}
+          FR24_PASSWORD: ${{ secrets.FR24_PASSWORD }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: python discord_command.py

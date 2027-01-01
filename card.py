@@ -23,7 +23,7 @@ MAP_W = 1419  # map area right of the panel; 581 + 1419 = 2000, same as the app
 FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
 LOGO = Path(__file__).with_name("fr24_wordmark.png")  # header wordmark
 SCREEN_H, TOOLBAR_Y, NAV_Y = 1250, 1083, 1170  # whole tablet screen, app toolbar, navigation bar
-TABLET_TZ = "America/New_York"  # the clock on the tablet: UTC-5, or UTC-4 in summer
+TABLET_TZ = "America/Chicago"  # the clock on the tablet: UTC-6, or UTC-5 in summer
 TABLET_ICONS = Path(__file__).with_name("tablet_icons.png")  # status and toolbar icons
 NOTIFICATION_ICONS = Path(__file__).with_name("notification_icons")  # the catalog: drop in a 33x28 PNG to add one
 MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map

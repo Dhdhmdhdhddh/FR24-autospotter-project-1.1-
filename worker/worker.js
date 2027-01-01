@@ -93,7 +93,7 @@ async function wakeGitHub(interaction, { run, branch }, options, env) {
       flight_id: options.id ?? "",
       time: options.time ?? "",
       ...(options.view === "card" && { view: "card" }), // just the card, without the map
-      ...(options.photo && { photo: options.photo, credit: options.credit ?? "" }), // your own plane photo
+      ...(options.photo && { photo: options.photo, credit: options.copyright ?? "" }), // your own plane photo
       reply_to: `${interaction.application_id}/${interaction.token}`,
     },
   });
@@ -155,7 +155,7 @@ export default {
       const file = interaction.data.resolved?.attachments?.[options.photo];
       if (!/^image\/(jpeg|png|webp)/.test(file?.content_type ?? "")) return whisper("The photo has to be a JPG, PNG or WEBP picture.");
       options.photo = file.url;
-    } else if (options.credit) return whisper("The credit is for your own photo, so add a photo too.");
+    } else if (options.copyright) return whisper("The copyright is for your own photo, so add a photo too.");
     ctx.waitUntil(wakeGitHub(interaction, command, options, env));
     return answer({ type: 5 }); // "thinking…" until GitHub fills in the answer
   },

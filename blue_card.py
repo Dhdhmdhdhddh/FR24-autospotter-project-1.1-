@@ -100,7 +100,7 @@ def pick_zoom(here, airports):
 
 def draw_photo(out, photo, credit, site):
     """site: where the photo comes from. FR24 used Planespotters until it bought JetPhotos in 2015."""
-    w, h = 672, 448
+    w, h = 672, 448 if credit or not photo else 463  # without a name there is no black strip either
     if photo:
         scale = max(w / photo.width, h / photo.height)
         cw, ch = min(w / scale, photo.width), min(h / scale, photo.height)  # min: rounding can go over the edge
@@ -109,7 +109,8 @@ def draw_photo(out, photo, credit, site):
     else:
         ImageDraw.Draw(out).rectangle([1833, 159, 2504, 606], fill="#c9d3da")
     g = ImageDraw.Draw(out)
-    g.rectangle([1833, 607, 2504, 621], fill="black")
+    if credit or not photo:
+        g.rectangle([1833, 607, 2504, 621], fill="black")
     if credit:
         g.text((1838, 614), f"Photo Copyright © {credit}", font=font(15, True), fill="white", anchor="lm")
         if site == "Planespotters":

@@ -1,4 +1,5 @@
 """The card like the app looked until March 2017: blue, in a frame on the right. Copied from FR24's own 2014 tablet screenshot."""
+import re
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -45,11 +46,20 @@ def shadow_text(picture, xy, text, face, anchor="ls", fill="white"):
     ImageDraw.Draw(picture).text(xy, text, font=face, fill=fill, anchor=anchor)
 
 
+def old_enough(images, moment):
+    """Only the photos that were already on JetPhotos at this moment. FR24 hands out today's photos, even for
+    old flights, but the address ends with the time of upload: .../70324_1394379298.jpg"""
+    def uploaded(image):
+        found = re.search(r"_(\d{9,10})(?:_tb)?\.jpg", image.get("src") or "")
+        return int(found[1]) if found else None
+    return [i for i in images if uploaded(i) and uploaded(i) <= moment]
+
+
 def draw_photo(out, photo, credit):
     w, h = 672, 448
     if photo:
         scale = max(w / photo.width, h / photo.height)
-        cw, ch = w / scale, h / scale
+        cw, ch = min(w / scale, photo.width), min(h / scale, photo.height)  # min: rounding can go over the edge
         x, y = (photo.width - cw) / 2, (photo.height - ch) / 2
         out.paste(photo.convert("RGB").resize((w, h), Image.LANCZOS, box=(x, y, x + cw, y + ch)), (1833, 159))
     else:
@@ -154,7 +164,7 @@ def draw_table(out, flight, details, climb, radar):
     def cell(x, y, label, value, extra=None, right=2204):
         width = right - x
         g.text((x, y), label, font=font(26), fill="#555555", anchor="ls")
-        g.text((x, y + 39), value, font=fit(g, value, 38, width, bold=True), fill="black", anchor="ls")
+        g.text((x, y + 43), value, font=fit(g, value, 38, width, bold=True), fill="black", anchor="ls")
         if extra:
             g.text((right, y), extra, font=font(26), fill="#666666", anchor="rs")
     model = plane.get("model") or {}

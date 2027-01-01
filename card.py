@@ -395,6 +395,9 @@ def add_map_area(card, map_picture=None):
     return out
 
 
+ICON_HOURS = {"gmail": (6, 19)}  # icons that only arrive between these hours on the tablet's clock
+
+
 def tablet_day(date):
     """One made-up but fixed day: (unplugged at, plugged in at, lowest charge, how busy each half hour is)."""
     dice = random.Random(f"battery {date}")
@@ -423,8 +426,12 @@ def tablet_battery(moment):
 
 def tablet_notifications(moment, catalog):
     """Three icons. Every half hour a new one comes in at the front and the last one drops off."""
-    half_hour = int(moment // 1800)
-    return [random.Random(f"icon {half_hour - age}").choice(catalog) for age in range(3)]
+    def arrived(half_hour):
+        hour = datetime.fromtimestamp(half_hour * 1800, ZoneInfo(TABLET_TZ)).hour
+        possible = [p for p in catalog if ICON_HOURS.get(p.stem, (0, 24))[0] <= hour < ICON_HOURS.get(p.stem, (0, 24))[1]]
+        return random.Random(f"icon {half_hour}").choice(possible)
+
+    return [arrived(int(moment // 1800) - age) for age in range(3)]
 
 
 def add_tablet_bars(screen, moment):

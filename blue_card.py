@@ -100,7 +100,7 @@ def pick_zoom(here, airports):
 
 def draw_photo(out, photo, credit, site):
     """site: where the photo comes from. FR24 used Planespotters until it bought JetPhotos in 2015."""
-    w, h = 672, 448
+    w, h = 672, 448 if credit or not photo else 463  # without a name there is no black strip either
     if photo:
         scale = max(w / photo.width, h / photo.height)
         cw, ch = min(w / scale, photo.width), min(h / scale, photo.height)  # min: rounding can go over the edge
@@ -109,7 +109,8 @@ def draw_photo(out, photo, credit, site):
     else:
         ImageDraw.Draw(out).rectangle([1833, 159, 2504, 606], fill="#c9d3da")
     g = ImageDraw.Draw(out)
-    g.rectangle([1833, 607, 2504, 621], fill="black")
+    if credit or not photo:
+        g.rectangle([1833, 607, 2504, 621], fill="black")
     if credit:
         g.text((1838, 614), f"Photo Copyright © {credit}", font=font(15, True), fill="white", anchor="lm")
         if site == "Planespotters":
@@ -295,8 +296,9 @@ def render(flight, details, photo, credit, moment, track, street_map, zoom, spot
     return out.resize((2000, 1250), Image.LANCZOS)
 
 
-def make(position, details, point, track, moment, surroundings, only_card=False):
-    """The finished card. surroundings: asks FR24 for (nearby planes, airports) inside (south, north, west, east)."""
+def make(position, details, point, track, moment, surroundings, only_card=False, own_photo=None):
+    """The finished card. surroundings: asks FR24 for (nearby planes, airports) inside (south, north, west, east).
+    own_photo: (picture, photographer or None) instead of FR24's."""
     position.number = ((details["identification"].get("number") or {}).get("default")) or ""
     position.ground_speed, position.squawk = (point.get("speed") or {}).get("kts") or 0, point.get("squawk")
     lat, lon = flight_map.position_at(track, moment)[:2]
@@ -314,7 +316,7 @@ def make(position, details, point, track, moment, surroundings, only_card=False)
         airports = [a for a in airports if (a.get("size") or 0) >= busy]
         street_map = flight_map.google_map(lat, lon, size, PLANE, zoom, **LOOK)
     picture, map_credit = street_map or (Image.new("RGB", size, "#e5e3df"), "")
-    photo, credit = fetch_photo((details["aircraft"]["images"] or {}).get("large") or [], moment)
+    photo, credit = own_photo or fetch_photo((details["aircraft"]["images"] or {}).get("large") or [], moment)
     screen = render(position, details, photo, credit, moment, track, picture, zoom, ((lat, lon), PLANE), map_credit,
-                    climb=(point.get("verticalSpeed") or {}).get("fpm"), traffic=traffic, airports=airports)
+                    climb=(point.get("verticalSpeed") or {}).get("fpm"), traffic=traffic, airports=airports, site="" if own_photo else "JetPhotos")
     return screen.crop((1401, 93, 1986, 1141)) if only_card else screen

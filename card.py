@@ -550,10 +550,12 @@ def tablet_notifications(moment, catalog):
     return icons[:3], len(icons) > 3
 
 
-def add_tablet_bars(screen, moment):
+def add_tablet_bars(screen, moment, level=None):
     """The tablet's status bar, the app's bottom toolbar and the tablet's navigation bar."""
     local = datetime.fromtimestamp(moment, ZoneInfo(TABLET_TZ))
     battery, charging = tablet_battery(moment)  # made up, but always the same for the same moment
+    if level is not None:
+        battery, charging = level, False
     icons = Image.open(TABLET_ICONS).convert("RGBA")
     g = ImageDraw.Draw(screen)
     light = "#f0f0f0"
@@ -588,7 +590,7 @@ def add_tablet_bars(screen, moment):
     b.rounded_rectangle([3.5 * scale, 0, 10.5 * scale, 8 * scale], 1.5 * scale, fill=90)
     b.rounded_rectangle([0, 3 * scale, 14 * scale - 1, 21 * scale - 1], 3 * scale, fill=90)
     charged = shape.point(lambda v: 240 if v else 0)
-    empty = 0 if battery == 100 else round((20.5 - 0.16 * battery) * scale)  # all white when full, tip included
+    empty = 0 if battery >= 100 else round((20.5 - 0.16 * min(max(battery, 0), 100)) * scale)  # all white when full, tip included
     shape.paste(charged.crop((0, empty, shape.width, shape.height)), (0, empty))
     if charging and battery < 100:  # a bolt: white over the empty part, cut out of the full part
         bolt = Image.new("L", shape.size)
@@ -621,7 +623,9 @@ def add_tablet_bars(screen, moment):
     return screen
 
 
-def render_card(flight, details, photo=None, credit=None, top10=None, moment=None, map_picture=None):
+def render_card(flight, details, photo=None, credit=None, top10=None, moment=None, map_picture=None,
+                only_card=False, battery=None):
+    """The whole tablet screen, or with only_card just the panel without the map and the tablet's bars."""
     im = Image.new("RGB", (W, H), GREY)
     g = ImageDraw.Draw(im)
 
@@ -670,8 +674,11 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
 
     x = 93 if title else 100
     if title:
-        text(x, 74 - up, title, 34.5, "#f5b81c", True, "lm")
-        x += g.textlength(title, font(34.5, True)) + 9
+        size = 34.5
+        while g.textlength(title, font(size, True)) > 260 and size > 8:  # only made-up ones are this long
+            size -= 1
+        text(x, 74 - up, title, size, "#f5b81c", True, "lm")
+        x += g.textlength(title, font(size, True)) + 9
         if number and number != title:
             x = badge(x, number, "#d5d3d4", "#4f4f4f")
     x = badge(x, code, "#0b639c")
@@ -702,7 +709,7 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
             paste(fade_strip(290, 47, 62), 0, top + box_h - 47)
             text(13, top + box_h - 24, f"© {credit}", 18, WHITE, anchor="lm", max_width=W - 30)
 
-        add_photo_dots(im, photo_dots(details))
+        add_photo_dots(im, photo_dots(details) or 2)  # your own photo on a plane without any: that one + the upload page
 
     # "open photo" button, bottom right of the photo (decoration only)
     bx, by = 532, top + box_h - 49
@@ -719,7 +726,10 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
         city = ((a.get("position") or {}).get("region") or {}).get("city") or "Not available"
         tz = a.get("timezone") or {}
         color = "#999999" if diverted_to and key == "destination" else DARK  # it isn't going there anymore
-        text(cx, 474, iata, 74, color, anchor="ma")
+        size = 74
+        while len(iata) > 3 and g.textlength(iata, font(size)) > 205 and size > 8:  # made-up codes can be long
+            size -= 1
+        text(cx, 474 + (74 - size) * 0.6, iata, size, color, anchor="ma")
         text(cx, 555, city.upper(), 23, color, anchor="ma", max_width=270)
         leg_time = (times.get("real") or {}).get("departure") if key == "origin" else \
             (times.get("estimated") or {}).get("arrival")
@@ -771,4 +781,6 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
     out = assemble(im, header, flight, photo is not None, schedule, diverted_to)
     if top10:
         out = add_top10_strip(out, *top10, start=header_h)
-    return add_tablet_bars(add_map_area(out, map_picture), moment or time.time())
+    if only_card:
+        return out.crop((0, 38, W, out.height - 17))  # the status bar's space at the top isn't needed
+    return add_tablet_bars(add_map_area(out, map_picture), moment or time.time(), battery)

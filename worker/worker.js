@@ -10,7 +10,9 @@ const COMMANDS = new Map([
   ["cardmake", { run: "cardmake", branch: "main" }],
   ["findflight", { run: "findflight", branch: "main" }],
   ["testidcheck", { run: "idcheck", branch: "test" }],
+  ["customcardmake", { run: "customcard", branch: "main" }],
   ["testcardmake", { run: "cardmake", branch: "test" }],
+  ["testcustomcardmake", { run: "customcard", branch: "test" }],
   ["testfindflight", { run: "findflight", branch: "test" }],
 ]);
 
@@ -34,6 +36,44 @@ function readButton(name) {
   const time = "~" + new Date(seconds * 1000).toISOString().slice(0, 16).replace("T", " ");
   return { job: { run: "cardmake", branch }, options: { id, time }, flags: who === "private" ? 64 : 0 };
 }
+
+const clock = (seconds) => new Date(seconds * 1000).toISOString().slice(11, 16);
+
+// Button name from ask_button in discord_utils.py. The form keeps the same name, so it comes back with the answer.
+function readAsk(name) {
+  const match = /^ask:(main|test):([0-9a-f]{6,9}):(\d{1,10}):(\d{1,10}):(\d{1,10})$/.exec(name ?? "");
+  if (!match) return null;
+  const [guess, takeoff, landing] = match.slice(3).map(Number); // 0 means not known, no guess means still flying
+  return { branch: match[1], id: match[2], guess, takeoff, landing };
+}
+
+// '999999998' or '#50,000,000' -> that flight's ID. IDs are flight numbers written with 0-9 and a-f. Nine digits or
+// more can't be an ID yet, shorter ones can, so those need the #.
+function readId(text) {
+  const digits = text.replace(/[#,\s]/g, "");
+  return /^\d{1,10}$/.test(digits) && (text.startsWith("#") || digits.length > 8) ? Number(digits).toString(16) : text;
+}
+
+// The form that asks which moment the card should show
+function timeForm(name, { guess, takeoff, landing }) {
+  const hint = takeoff && landing ? `It flew ${clock(takeoff)}–${clock(landing)} UTC.`
+    : guess ? "In UTC, like 17:30."
+    : `In UTC. It took off at ${clock(takeoff)}. Leave it empty for right now.`;
+  const box = { type: 4, custom_id: "time", style: 1, max_length: 16, required: Boolean(guess), placeholder: "17:30" };
+  if (guess) box.value = clock(guess);
+  return answer({ type: 9, data: {
+    custom_id: name, title: "Make a card",
+    components: [
+      { type: 18, label: "What time? (UTC)", description: hint, component: box },
+      { type: 18, label: "Picture", component: { type: 3, custom_id: "view", options: [
+        { label: "Whole screen", value: "screen", default: true },
+        { label: "Just the card", value: "card" },
+      ] } },
+    ],
+  } });
+}
+
+const isTime = (text) => /^(\d{4}-\d\d-\d\d[ T])?([01]?\d|2[0-3]):[0-5]\d$/.test(text);
 
 const askGitHub = (path, env, body) => fetch(`https://api.github.com/repos/${REPO}/actions/${path}`, {
   method: "POST",
@@ -61,6 +101,9 @@ async function wakeGitHub(interaction, { run, branch }, options, env) {
       command: run,
       flight_id: options.id ?? "",
       time: options.time ?? "",
+      ...(options.view === "card" && { view: "card" }), // just the card, without the map
+      ...(options.photo && { photo: options.photo, credit: options.copyright ?? "" }), // your own plane photo
+      ...(options.boxes && { boxes: options.boxes }), // everything else for a custom card
       reply_to: `${interaction.application_id}/${interaction.token}`,
     },
   });
@@ -73,9 +116,21 @@ async function wakeGitHub(interaction, { run, branch }, options, env) {
   });
 }
 
+// Every command with everything typed in it, kept forever in our own private database (the binding LOG).
+// Cloudflare's log gets it too, but forgets it after a few days.
+async function remember(env, command, boxes) {
+  console.log("Command:", command, Object.entries(boxes).map(([name, value]) => `${name}:${value}`).join(" "));
+  try {
+    await env.LOG?.prepare("INSERT INTO commands (time, command, boxes) VALUES (?1, ?2, ?3)")
+      .bind(new Date().toISOString(), command, JSON.stringify(boxes)).run();
+  } catch (error) { // the command itself should still work
+    console.error("Not saved:", String(error));
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
-    if (request.method !== "POST") return new Response(`FR24 autospotter is listening for ${COMMANDS.size} commands, card buttons and cancel buttons.`);
+    if (request.method !== "POST") return new Response(`FR24 autospotter is listening for ${COMMANDS.size} commands, card buttons, cancel buttons and forms.`);
     const body = await request.text();
     if (!(await isFromDiscord(request, body, env.DISCORD_PUBLIC_KEY ?? PUBLIC_KEY))) {
       return new Response("Not from Discord", { status: 401 });
@@ -85,14 +140,29 @@ export default {
     if (interaction.type === 3) {
       const running = /^cancel:(\d{6,15})$/.exec(interaction.data.custom_id ?? "");
       if (running) return cancel(running[1], env);
+      const ask = readAsk(interaction.data.custom_id);
+      if (ask) return timeForm(interaction.data.custom_id, ask);
       const button = readButton(interaction.data.custom_id);
       if (!button) return whisper("I don't know that button.");
       ctx.waitUntil(wakeGitHub(interaction, button.job, button.options, env));
       return answer({ type: 5, data: { flags: button.flags } }); // a new message, the alert stays as it is
     }
+    if (interaction.type === 5) { // the form, filled in
+      const ask = readAsk(interaction.data.custom_id);
+      if (!ask) return whisper("I don't know that form.");
+      const filled = (name) => (interaction.data.components ?? []).map((c) => c.component).find((c) => c?.custom_id === name);
+      const typed = (filled("time")?.value ?? "").trim();
+      ctx.waitUntil(remember(env, "time form", { id: ask.id, time: typed, view: filled("view")?.values?.[0] ?? "" }));
+      if (typed ? !isTime(typed) : ask.guess) return whisper("Write the time like `17:30`. It's in UTC.");
+      const time = typed || "~" + new Date().toISOString().slice(0, 16).replace("T", " ");
+      ctx.waitUntil(wakeGitHub(interaction, { run: "cardmake", branch: ask.branch }, { id: ask.id, time, view: filled("view")?.values?.[0] }, env));
+      return answer({ type: 5 });
+    }
     if (interaction.type !== 2 || !COMMANDS.has(interaction.data.name)) return whisper("I don't know that command.");
 
     const options = Object.fromEntries((interaction.data.options ?? []).map((o) => [o.name, String(o.value).trim()]));
+    const photo = interaction.data.resolved?.attachments?.[options.photo]?.filename; // the option itself is only a number
+    ctx.waitUntil(remember(env, `/${interaction.data.name}`, { ...options, ...(photo && { photo }) }));
     const command = COMMANDS.get(interaction.data.name);
     if (command.run === "findflight") { // the date and time travel together, GitHub checks them
       if (options.time && !options.date) return whisper("Add the date too, like `08-25-2026`.");
@@ -100,11 +170,22 @@ export default {
       ctx.waitUntil(wakeGitHub(interaction, command, { id: options.flight, time: when }, env));
       return answer({ type: 5 });
     }
-    if (!/^[0-9a-f]{6,9}$/i.test(options.id ?? "")) {
-      return whisper("That doesn't look like a flight ID. It should look like `4333002e`.");
+    const custom = command.run === "customcard";
+    if (options.id) options.id = readId(options.id);
+    if (!(custom && !options.id) && !/^[0-9a-f]{6,9}$/i.test(options.id ?? "")) { // a custom card can do without
+      return whisper("That doesn't look like a flight ID. It should look like `4333002e`, or be a number like `999999998`.");
     }
     if (options.time && !/^(\d{4}-\d\d-\d\d[ T])?\d{1,2}:\d\d$/.test(options.time)) {
       return whisper("Write the time like `07:30`, or `2026-12-31 07:30` with the date. It's in UTC.");
+    }
+    if (options.photo) { // the option is only a number, the picture itself is listed separately
+      const file = interaction.data.resolved?.attachments?.[options.photo];
+      if (!/^image\/(jpeg|png|webp)/.test(file?.content_type ?? "")) return whisper("The photo has to be a JPG, PNG or WEBP picture.");
+      options.photo = file.url;
+    } else if (options.copyright) return whisper("The copyright is for your own photo, so add a photo too.");
+    if (custom) { // the rest travels together, custom.py checks it
+      const { id, time, view, photo, copyright, ...boxes } = options;
+      options.boxes = JSON.stringify(boxes);
     }
     ctx.waitUntil(wakeGitHub(interaction, command, options, env));
     return answer({ type: 5 }); // "thinking…" until GitHub fills in the answer

@@ -25,6 +25,17 @@ def card_button(flight_id, moment, label="Make card", private=False):
             "custom_id": f"card:{branch}:{'private' if private else 'public'}:{flight_id}:{int(moment)}"}
 
 
+def ask_button(flight_id, guess, takeoff=0, landing=0, label="Make card"):
+    """Like card_button, but worker/worker.js first asks for the time in a form.
+
+    guess: the time already filled in, 0 if it's still flying (an empty form then means right now).
+    takeoff, landing: shown as a hint, 0 if not known.
+    """
+    branch = "test" if os.environ.get("GITHUB_REF_NAME") == "test" else "main"
+    return {"type": 2, "style": 2, "label": str(label),
+            "custom_id": f"ask:{branch}:{flight_id}:{int(guess)}:{int(takeoff)}:{int(landing)}"}
+
+
 def button_rows(buttons):
     """Discord wants buttons in rows of at most five."""
     return [{"type": 1, "components": buttons[i:i + 5]} for i in range(0, len(buttons), 5)]

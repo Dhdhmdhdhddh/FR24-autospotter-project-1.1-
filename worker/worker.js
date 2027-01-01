@@ -24,8 +24,16 @@ async function isFromDiscord(request, body, publicKey) {
   return crypto.subtle.verify("Ed25519", key, hexToBytes(signature), new TextEncoder().encode(timestamp + body));
 }
 
-async function wakeGitHub(interaction, options, env) {
-  const { run, branch } = COMMANDS.get(interaction.data.name);
+// Button name from discord_utils.py -> what to run. The time gets a ~: take the closest moment there is.
+function readButton(name) {
+  const match = /^card:(main|test):(private|public):([0-9a-f]{6,9}):(\d{9,11})$/.exec(name ?? "");
+  if (!match) return null;
+  const [, branch, who, id, seconds] = match;
+  const time = "~" + new Date(seconds * 1000).toISOString().slice(0, 16).replace("T", " ");
+  return { job: { run: "cardmake", branch }, options: { id, time }, flags: who === "private" ? 64 : 0 };
+}
+
+async function wakeGitHub(interaction, { run, branch }, options, env) {
   const response = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/commands.yml/dispatches`, {
     method: "POST",
     headers: {
@@ -54,13 +62,19 @@ async function wakeGitHub(interaction, options, env) {
 
 export default {
   async fetch(request, env, ctx) {
-    if (request.method !== "POST") return new Response(`FR24 autospotter is listening for ${COMMANDS.size} commands.`);
+    if (request.method !== "POST") return new Response(`FR24 autospotter is listening for ${COMMANDS.size} commands and card buttons.`);
     const body = await request.text();
     if (!(await isFromDiscord(request, body, env.DISCORD_PUBLIC_KEY ?? PUBLIC_KEY))) {
       return new Response("Not from Discord", { status: 401 });
     }
     const interaction = JSON.parse(body);
     if (interaction.type === 1) return answer({ type: 1 }); // Discord checking that we're here
+    if (interaction.type === 3) {
+      const button = readButton(interaction.data.custom_id);
+      if (!button) return whisper("I don't know that button.");
+      ctx.waitUntil(wakeGitHub(interaction, button.job, button.options, env));
+      return answer({ type: 5, data: { flags: button.flags } }); // a new message, the alert stays as it is
+    }
     if (interaction.type !== 2 || !COMMANDS.has(interaction.data.name)) return whisper("I don't know that command.");
 
     const options = Object.fromEntries((interaction.data.options ?? []).map((o) => [o.name, String(o.value).trim()]));
@@ -70,7 +84,7 @@ export default {
     if (options.time && !/^(\d{4}-\d\d-\d\d[ T])?\d{1,2}:\d\d$/.test(options.time)) {
       return whisper("Write the time like `07:30`, or `2026-12-31 07:30` with the date. It's in UTC.");
     }
-    ctx.waitUntil(wakeGitHub(interaction, options, env));
+    ctx.waitUntil(wakeGitHub(interaction, COMMANDS.get(interaction.data.name), options, env));
     return answer({ type: 5 }); // "thinking…" until GitHub fills in the answer
   },
 };

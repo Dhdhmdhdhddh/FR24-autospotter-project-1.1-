@@ -122,6 +122,9 @@ def pick_moment(flight, when):
     track = flight["track"]
     first, last = track[0]["timestamp"], track[-1]["timestamp"]
     live = (flight.get("status") or {}).get("live")
+    if when and when.startswith("~"):  # from a button: the closest moment we have
+        exact = datetime.strptime(when, "~%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc).timestamp()
+        return min(max(exact, first), last)
     if not when:
         if live:
             return last

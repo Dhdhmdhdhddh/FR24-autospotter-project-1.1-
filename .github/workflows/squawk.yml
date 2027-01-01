@@ -26,6 +26,7 @@ jobs:
 
       - name: Run Squawk Scanner
         env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}  # for the card buttons
           DISCORD_WEBHOOK_SQUAWK: ${{ secrets.DISCORD_WEBHOOK_SQUAWK }}
         run: python squawk.py
 

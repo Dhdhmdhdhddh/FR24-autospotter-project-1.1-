@@ -21,26 +21,26 @@ import flight_map
 TOP10_CHANNEL = "1490182118230327389"  # the top 10 posts double as our log of viewer counts
 TOP10_MAX_GAP = 5 * 60  # seconds; no post this close to the chosen time -> no viewers bar
 DISCORD_EPOCH_MS = 1420070400000
+LOGIN_WAITS = (0, 10, 30)  # seconds before each login try; FR24 refuses several in a row
 
 
 class UserError(Exception):
     """Something to tell the person asking, such as a time outside the flight."""
 
 
-async def _fetch(flight_id):
+async def _fetch(flight_id, login):
     from fr24 import FR24
     from fr24.json import PlaybackParams, playback
     username, password = os.environ.get("FR24_USERNAME"), os.environ.get("FR24_PASSWORD")
     async with FR24() as fr24:
-        for attempt in range(2 if username and password else 0):
+        for wait in LOGIN_WAITS if login and username and password else ():
+            await asyncio.sleep(wait)
             try:
                 await fr24.login({"username": username, "password": password})
                 break
             except Exception as e:  # still works without, just no serial number and age
                 code = getattr(getattr(e, "response", None), "status_code", "")
                 print(f"FR24 login failed: {type(e).__name__} {code}")
-                if attempt == 0:
-                    await asyncio.sleep(8)
         http = fr24.http
         response = await playback(http.client, PlaybackParams(flight_id=flight_id), http.json_headers, http.auth)
         return response, http.grpc_headers
@@ -76,11 +76,12 @@ async def _fetch_surroundings(moment, edges, headers):
     return traffic, airports
 
 
-def fetch_flight(flight_id):
+def fetch_flight(flight_id, login=True):
+    """The whole recording. Logging in adds the serial number and age."""
     flight_id = flight_id.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{6,9}", flight_id):
         raise UserError("That doesn't look like a flight ID. It should look like 4333002e.")
-    response, headers = asyncio.run(_fetch(flight_id))
+    response, headers = asyncio.run(_fetch(flight_id, login))
     if response.status_code != 200:
         raise UserError(f"FR24 couldn't give me that flight (code {response.status_code}).")
     data = ((response.json().get("result") or {}).get("response") or {}).get("data") or {}
@@ -233,27 +234,37 @@ def card_inputs(flight, moment):
                      "built": age.get("date")},
     }
     position = SimpleNamespace(
-        id=ident.get("id"), callsign=ident.get("callsign") or "", aircraft_code=model.get("code"),
+        id=f"{ident['id']:x}" if isinstance(ident.get("id"), int) else ident.get("id"), callsign=ident.get("callsign") or "", aircraft_code=model.get("code"),
         registration=plane.get("registration") or "", altitude=feet(point),
         vertical_speed=(point.get("verticalSpeed") or {}).get("fpm") or 0,
         latitude=point.get("latitude"), longitude=point.get("longitude"), heading=point.get("heading"))
     return position, details
 
 
-def find_in_post(description, flight_id):
-    """(rank, viewers) of this flight in one top 10 post. Old posts have the ID as a plain number."""
+def find_in_post(description, flight_id, model=None, origin=None):
+    """(rank, viewers) of this flight in one top 10 post.
+
+    Old posts have the ID as a plain number, and none at all for planes without a callsign.
+    Those are matched by plane and departure city, if only one fits.
+    """
     ids = rf"(?:{flight_id}|{int(flight_id, 16)})"
+    exact, similar = [], []
     for entry in re.split(r"\n(?=`\d+\.`)", description or ""):
         rank, viewers = re.match(r"`(\d+)\.`", entry), re.search(r"([\d,]+) live", entry)
-        if rank and viewers and re.search(rf"(?:/|`){ids}(?:\)|`)", entry):
-            return int(rank.group(1)), int(viewers.group(1).replace(",", ""))
-    return None
+        if not rank or not viewers:
+            continue
+        found = int(rank.group(1)), int(viewers.group(1).replace(",", ""))
+        if re.search(rf"(?:/|`){ids}(?:\)|`)", entry):
+            exact.append(found)
+        elif "**N/A**" in entry and "ID `" not in entry and model and origin and f"{model} · {origin} →" in entry:
+            similar.append(found)
+    return exact[0] if exact else similar[0] if len(similar) == 1 else None
 
 
-def top10_at(flight_id, moment):
+def top10_at(flight_id, moment, model=None, origin=None):
     """(rank, viewers) from the top 10 post closest to this moment, or None."""
     token = os.environ.get("DISCORD_BOT_TOKEN")
-    if not token:
+    if not token or moment * 1000 < DISCORD_EPOCH_MS:  # no Discord yet back then
         return None
     try:
         r = requests.get(f"https://discord.com/api/v10/channels/{TOP10_CHANNEL}/messages",
@@ -267,13 +278,16 @@ def top10_at(flight_id, moment):
         print(f"Top 10 lookup failed: {type(e).__name__}")
         return None
     gap, post = min(posts, key=lambda p: p[0], default=(None, None))
-    return find_in_post(post.get("description"), flight_id) if post and gap <= TOP10_MAX_GAP else None
+    return find_in_post(post.get("description"), flight_id, model, origin) if post and gap <= TOP10_MAX_GAP else None
+
+
+def city(airports, which):
+    return ((((airports or {}).get(which) or {}).get("position") or {}).get("region") or {}).get("city")
 
 
 def info_text(flight):
     position, details = card_inputs(flight, flight["track"][-1]["timestamp"])
-    places = [(((details["airport"] or {}).get(k) or {}).get("position") or {}).get("region", {}).get("city") or "N/A"
-              for k in ("origin", "destination")]
+    places = [city(details["airport"], k) or "N/A" for k in ("origin", "destination")]
     operator = (details["airline"] or details["owner"] or {}).get("name") or "Private owner"
     return "\n".join([
         f"{position.callsign or 'No callsign'} · {operator}",
@@ -289,7 +303,9 @@ def make_card(flight, when, path):
     moment = pick_moment(flight, when)
     position, details = card_inputs(flight, moment)
     photo, credit = card.fetch_photo(details)
-    top10 = top10_at(position.id, moment)
+    unnamed = not position.callsign
+    top10 = top10_at(position.id, moment, details["aircraft"]["model"].get("text") if unnamed else None,
+                     city(details["airport"], "origin") if unnamed else None)
     edges = flight_map.view_edges(*flight_map.position_at(flight["track"], moment)[:2], margin=300)
     traffic, airports = asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"]))
     map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code, position.id, traffic, airports)
@@ -305,7 +321,7 @@ def main():
     parser.add_argument("--out", default="card.png")
     args = parser.parse_args()
     try:
-        flight = fetch_flight(args.flight_id)
+        flight = fetch_flight(args.flight_id, login=args.command == "card")
         print(info_text(flight))
         if args.command == "card":
             moment, top10 = make_card(flight, args.time, args.out)

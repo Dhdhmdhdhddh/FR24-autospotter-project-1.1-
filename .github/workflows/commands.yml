@@ -5,12 +5,13 @@ name: FR24 Discord Command
 on:
   workflow_dispatch:
     inputs:
-      command: {description: "idcheck, cardmake, findflight or emergencycard", required: true}
-      flight_id: {description: "FR24 flight ID, or flight number for findflight", required: true}
+      command: {description: "idcheck, cardmake, customcard, findflight or emergencycard", required: true}
+      flight_id: {description: "FR24 flight ID, or flight number for findflight (customcard works without)", required: false}
       time: {description: "UTC time like 07:30, or a date for findflight", required: false}
       view: {description: "card for just the card, empty for the whole screen (cardmake)", required: false}
       photo: {description: "Address of an uploaded plane photo to use instead of FR24's (cardmake)", required: false}
       credit: {description: "Who took that photo (cardmake)", required: false}
+      boxes: {description: "Everything else for customcard, as JSON", required: false}
       reply_to: {description: "Where to send the answer (idcheck and cardmake)", required: false}
       note: {description: "Text above the card (emergencycard)", required: false}
       top10: {description: "rank/viewers, like 3/4801 (emergencycard)", required: false}
@@ -31,7 +32,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install fonts and flags
-        if: inputs.command == 'cardmake' || inputs.command == 'emergencycard'
+        if: contains(fromJSON('["cardmake", "customcard", "emergencycard"]'), inputs.command)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-roboto fonts-liberation iso-flags-svg librsvg2-bin

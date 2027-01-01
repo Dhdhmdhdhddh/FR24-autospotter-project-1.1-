@@ -129,7 +129,7 @@ async def _fetch_surroundings(moment, edges, headers):
             try:
                 box = BoundingBox(south=south, north=north, west=w, east=e)
                 response = await live_feed_playback(
-                    client, LiveFeedPlaybackParams(bounding_box=box, timestamp=int(moment), hfreq=0), headers)
+                    client, LiveFeedPlaybackParams(bounding_box=box, timestamp=int(moment), hfreq=0), headers or fr24.http.grpc_headers)
                 found = parse_data(response.content, PlaybackResponse).unwrap().live_feed_response.flights_list
                 traffic += [{"id": f"{p.flightid:x}", "lat": p.lat, "lon": p.lon, "heading": p.track,
                              "icon": Icon.Name(p.icon) if p.icon in Icon.values() else "A320"}
@@ -194,7 +194,9 @@ def span_text(flight):
 
 
 def pick_moment(flight, when):
-    """Turn '07:30' or '2026-12-31 07:30' (UTC) into a timestamp inside this flight."""
+    """Turn '07:30' or '2026-12-31 07:30' (UTC) into a timestamp inside this flight. A timestamp stays as it is."""
+    if isinstance(when, (int, float)):
+        return when
     track = flight["track"]
     first, last = track[0]["timestamp"], track[-1]["timestamp"]
     live = (flight.get("status") or {}).get("live")
@@ -364,16 +366,21 @@ def info_text(flight):
     ])
 
 
-def make_card(flight, when, path, top10="look up", only_card=False, own_photo=None):
+def make_card(flight, when, path, top10="look up", only_card=False, own_photo=None, look=None, battery=None):
     """only_card: just the panel, without the map.
     top10: (rank, viewers), None for no viewers bar, or "look up" to ask the top 10 channel.
-    own_photo: (picture, photographer or None) instead of FR24's."""
+    own_photo: (picture, photographer or None) instead of FR24's.
+    look: "blue" or "modern", otherwise the one the app had back then. battery: the tablet's, in percent."""
     moment = pick_moment(flight, when)
     position, details = card_inputs(flight, moment)
-    if moment < blue_card.UNTIL:
+
+    def surroundings(edges):
+        traffic, airports = asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"]))
+        return [p for p in traffic if p["id"] != flight.get("replaces")], airports
+
+    if look == "blue" or not look and moment < blue_card.UNTIL:
         blue_card.make(position, details, point_at(flight["track"], moment), flight["track"], moment,
-                       lambda edges: asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"])),
-                       only_card, own_photo).save(path)
+                       surroundings, only_card, own_photo).save(path)
         return moment, None
     photo, credit = own_photo or card.fetch_photo(details)
     unnamed = not position.callsign
@@ -383,9 +390,9 @@ def make_card(flight, when, path, top10="look up", only_card=False, own_photo=No
     map_picture = None
     if not only_card:
         edges = flight_map.view_edges(*flight_map.position_at(flight["track"], moment)[:2], margin=300)
-        traffic, airports = asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"]))
+        traffic, airports = surroundings(edges)
         map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code, position.id, traffic, airports)
-    card.render_card(position, details, photo, credit, top10, moment, map_picture, only_card).save(path)
+    card.render_card(position, details, photo, credit, top10, moment, map_picture, only_card, battery).save(path)
     return moment, top10
 
 

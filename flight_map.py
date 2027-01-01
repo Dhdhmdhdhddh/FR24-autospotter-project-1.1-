@@ -128,12 +128,15 @@ def google_map(lat, lon):
 
 
 def add_credit(picture, credit):
-    """Google's logo and copyright line, which have to stay on the map. Same spots as the app."""
+    """Google's logo and copyright line, which have to stay on the map and be readable.
+    Both sit just above the tablet's navigation bar, which would darken them."""
     logo = Image.open(GOOGLE_LOGO)
     picture.paste(logo, (11, 1120), logo)
     layer = Image.new("RGBA", picture.size, (0, 0, 0, 0))
-    ImageDraw.Draw(layer).text((WIDTH - 2, HEIGHT - 6), credit, font=font(20), fill=(235, 235, 235, 215), anchor="rs",
-                               stroke_width=2, stroke_fill=(40, 40, 40, 150))
+    draw, small = ImageDraw.Draw(layer), font(17)
+    right, bottom = WIDTH, 1170
+    draw.rectangle([right - draw.textlength(credit, font=small) - 16, bottom - 26, right, bottom], fill=(20, 20, 20, 150))
+    draw.text((right - 8, bottom - 13), credit, font=small, fill=(240, 240, 240, 255), anchor="rm")
     picture.paste(layer, (0, 0), layer)
 
 

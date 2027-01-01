@@ -217,9 +217,10 @@ def prepare(flight_id, when, options):
         flight["aircraft"] = {"model": known.get("model") or (flight.get("aircraft") or {}).get("model") or {},
                               "identification": {"registration": registration, "modes": known.get("hex"),
                                                  "serialNo": known.get("serialNo"), "age": known.get("age") or {}}}
-        flight["aircraftImages"] = known.get("images") or {}
-        if not base and known.get("airline"):
-            flight["airline"], flight["owner"] = known["airline"], known.get("owner")
+        if not base:  # a real flight keeps its own photo and airline
+            flight["aircraftImages"] = known.get("images") or {}
+            if known.get("airline"):
+                flight["airline"], flight["owner"] = known["airline"], known.get("owner")
     plane = flight["aircraft"]
     if o.get("type"):
         code = o["type"].upper()

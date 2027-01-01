@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 import card
+import flight_map
 
 TOP10_CHANNEL = "1490182118230327389"  # the top 10 posts double as our log of viewer counts
 TOP10_MAX_GAP = 5 * 60  # seconds; no post this close to the chosen time -> no viewers bar
@@ -222,7 +223,8 @@ def make_card(flight, when, path):
     position, details = card_inputs(flight, moment)
     photo, credit = card.fetch_photo(details)
     top10 = top10_at(position.id, moment)
-    card.render_card(position, details, photo, credit, top10, moment).save(path)
+    map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code)
+    card.render_card(position, details, photo, credit, top10, moment, map_picture).save(path)
     return moment, top10
 
 

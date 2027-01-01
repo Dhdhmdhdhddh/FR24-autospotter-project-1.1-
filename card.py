@@ -379,9 +379,11 @@ def assemble(card, flight, has_photo):
     return out
 
 
-def add_map_area(card):
-    """The full tablet screen, with the map area on the right. Plain grey placeholder for now."""
+def add_map_area(card, map_picture=None):
+    """The full tablet screen, with the map area on the right (plain grey without a map)."""
     out = Image.new("RGB", (W + MAP_W, SCREEN_H), "#808080")
+    if map_picture:
+        out.paste(map_picture, (W, 0))
     # the app darkens the top of the map, so the logo and status icons stand out
     fade = Image.new("L", (1, 170))
     fade.putdata([round(143 * (1 - y / 170)) for y in range(170)])
@@ -459,7 +461,7 @@ def add_tablet_bars(screen, moment, battery=None):
     return screen
 
 
-def render_card(flight, details, photo=None, credit=None, top10=None, moment=None):
+def render_card(flight, details, photo=None, credit=None, top10=None, moment=None, map_picture=None):
     im = Image.new("RGB", (W, H), GREY)
     g = ImageDraw.Draw(im)
 
@@ -613,4 +615,4 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
     out = assemble(im, flight, photo is not None)
     if top10:
         out = add_top10_strip(out, *top10)
-    return add_tablet_bars(add_map_area(out), moment or time.time())
+    return add_tablet_bars(add_map_area(out, map_picture), moment or time.time())

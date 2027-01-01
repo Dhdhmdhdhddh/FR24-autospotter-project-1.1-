@@ -55,7 +55,8 @@ def old_enough(images, moment):
     return [i for i in images if uploaded(i) and uploaded(i) <= moment]
 
 
-def draw_photo(out, photo, credit):
+def draw_photo(out, photo, credit, site):
+    """site: where the photo comes from. FR24 used Planespotters until it bought JetPhotos in 2015."""
     w, h = 672, 448
     if photo:
         scale = max(w / photo.width, h / photo.height)
@@ -68,7 +69,10 @@ def draw_photo(out, photo, credit):
     g.rectangle([1833, 607, 2504, 621], fill="black")
     if credit:
         g.text((1838, 614), f"Photo Copyright © {credit}", font=font(15, True), fill="white", anchor="lm")
-        g.text((2500, 614), "JetPhotos", font=font(15, True), fill="white", anchor="rm")
+        if site == "Planespotters":
+            out.paste(Image.open(PIECES / "planespotters.png"), (2306, 607))
+        else:
+            g.text((2500, 614), site, font=font(15, True), fill="white", anchor="rm")
 
 
 def draw_label(out, number, callsign, airline):
@@ -217,7 +221,7 @@ def draw_map(street_map, zoom, track, moment, details, spot, type_code):
     return picture
 
 
-def render(flight, details, photo, credit, moment, track, street_map, zoom, spot, map_credit, climb=None, radar=None):
+def render(flight, details, photo, credit, moment, track, street_map, zoom, spot, map_credit, climb=None, radar=None, site="JetPhotos"):
     out = Image.new("RGB", SIZE, "black")
     out.paste(draw_map(street_map, zoom, track, moment, details, spot, flight.aircraft_code), (0, MAP_TOP))
     logo = Image.open(Path(__file__).with_name("google_logo.png"))
@@ -226,7 +230,7 @@ def render(flight, details, photo, credit, moment, track, street_map, zoom, spot
     ImageDraw.Draw(out).text((2549, 1497), map_credit, font=font(23), fill="black", anchor="rs")
     frame = Image.open(PIECES / "blue_template.png")
     out.paste(frame, (0, 0), frame)
-    draw_photo(out, photo, credit)
+    draw_photo(out, photo, credit, site)
     draw_label(out, flight.number or flight.callsign, flight.callsign if flight.number else "", (details.get("airline") or {}).get("name") or "")
     draw_route(out, details, moment)
     draw_table(out, flight, details, climb, radar)

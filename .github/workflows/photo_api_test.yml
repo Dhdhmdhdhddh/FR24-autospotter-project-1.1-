@@ -1,0 +1,14 @@
+name: Photo API test
+on:
+  push:
+    branches: [claude/clever-darwin-20blv2]
+    paths: [.github/workflows/photo_api_test.yml]
+permissions:
+  contents: read
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          curl -sS -m 20 -i -A "FR24Monitor/1.0" https://api.planespotters.net/pub/photos/reg/9M-MRO | head -c 3000

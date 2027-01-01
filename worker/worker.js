@@ -14,6 +14,7 @@ const COMMANDS = new Map([
   ["testcardmake", { run: "cardmake", branch: "test" }],
   ["testcustomcardmake", { run: "customcard", branch: "test" }],
   ["testfindflight", { run: "findflight", branch: "test" }],
+  ["testflightvideo", { run: "flightvideo", branch: "test" }],
 ]);
 
 const hexToBytes = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
@@ -177,6 +178,14 @@ export default {
     }
     if (options.time && !/^(\d{4}-\d\d-\d\d[ T])?\d{1,2}:\d\d$/.test(options.time)) {
       return whisper("Write the time like `07:30`, or `2026-12-31 07:30` with the date. It's in UTC.");
+    }
+    if (command.run === "flightvideo") {
+      for (const name of ["from", "to"]) {
+        if (options[name] && !isTime(options[name])) {
+          return whisper(`Write \`${name}\` like \`07:30\`, or \`2026-12-31 07:30\` with the date. It's in UTC.`);
+        }
+      }
+      options.boxes = JSON.stringify({ from: options.from, to: options.to });
     }
     if (options.photo) { // the option is only a number, the picture itself is listed separately
       const file = interaction.data.resolved?.attachments?.[options.photo];

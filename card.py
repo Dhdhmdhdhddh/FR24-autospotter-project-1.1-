@@ -27,10 +27,12 @@ SCREEN_H, TOOLBAR_Y, NAV_Y = 1250, 1083, 1170  # whole tablet screen, app toolba
 MILITARY = re.compile(r"\b(Air Force|Navy|Army|Marines?|Marine Corps|Coast Guard|Military|Luftwaffe)\b", re.I)
 TABLET_TZ = "America/Chicago"  # the clock on the tablet: UTC-6, or UTC-5 in summer
 TABLET_ICONS = Path(__file__).with_name("tablet_icons.png")  # status and toolbar icons
+INFO_ICON = Path(__file__).with_name("flight_info_icon.png")  # on the "More ... information" bar
 NO_PHOTO = Path(__file__).with_name("no_photo.png")  # the app's "Aircraft photo not available" panel
 NOTIFICATION_ICONS = Path(__file__).with_name("notification_icons")  # the catalog: drop in a 33x28 PNG to add one
 MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
+DELAY_COLORS = {"green": "#6cc878", "yellow": YELLOW, "red": "#e95c0c"}  # the dot by the arrival time
 
 # registration prefix -> (country, ISO code). Longest matching prefix wins.
 PREFIXES = {
@@ -204,6 +206,15 @@ def font(size, bold=False, medium=False):
     return ImageFont.load_default(size)
 
 
+# flags keep their own shape: width for each height of 1, when it isn't the usual 1.5
+FLAG_SHAPES = {
+    "GB": 2, "CA": 2, "AU": 2, "NZ": 2, "IE": 2, "HU": 2, "BY": 2, "ET": 2, "PH": 2, "CU": 2, "JO": 2, "KW": 2, "AE": 2,
+    "KZ": 2, "UZ": 2, "BA": 2, "ME": 2, "MK": 2, "MD": 2, "AZ": 2, "JM": 2, "BS": 2, "LK": 2, "NG": 2, "ZW": 2, "FJ": 1.9,
+    "QA": 2.55, "IR": 1.75, "MX": 1.75, "DE": 1.67, "LU": 1.67, "BG": 1.67, "LT": 1.67, "CR": 1.67, "FI": 1.64, "AR": 1.6,
+    "PL": 1.6, "SE": 1.6, "EE": 1.57, "BR": 1.43, "IL": 1.38, "NO": 1.38, "IS": 1.39, "DK": 1.32, "BE": 1.15, "CH": 1,
+}
+
+
 def us_flag():
     """Drawn pixel by pixel: 13 stripes of exactly 2px stay sharp, unlike a shrunk image."""
     flag = Image.new("RGBA", (48, 26), "#ffffff")
@@ -218,15 +229,19 @@ def us_flag():
 
 
 def flag_image(iso):
-    """Flat 48x26 flag like the app's, or None if it isn't available."""
+    """Flat flag like the app's, 26 high, or None if it isn't available."""
     if not iso:
         return None
     if iso == "US":
         return us_flag()
     try:
-        png = subprocess.run(["rsvg-convert", "-w", "48", "-h", "26", f"{FLAG_DIR}/{iso.lower()}.svg"],
+        width = round(26 * FLAG_SHAPES.get(iso, 1.5))
+        png = subprocess.run(["rsvg-convert", "-w", str(width), "-h", "26", f"{FLAG_DIR}/{iso.lower()}.svg"],
                              capture_output=True, check=True, timeout=10).stdout
-        return Image.open(io.BytesIO(png)).convert("RGBA")
+        flag = Image.open(io.BytesIO(png)).convert("RGBA")
+        edge = Image.new("RGBA", flag.size)  # a thin line around it, so white flags don't vanish
+        ImageDraw.Draw(edge).rectangle([0, 0, flag.width - 1, 25], outline=(0, 0, 0, 32))
+        return Image.alpha_composite(flag, edge)
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -301,19 +316,19 @@ def fade_strip(width, height, alpha):
     return strip
 
 
-def add_top10_strip(card, rank, viewers):
+def add_top10_strip(card, rank, viewers, start=140):
     """Lay the see-through '#1 Worldwide / Tracked by' strip over the top of the photo."""
     gold = "#e8bd45"
     out = card.convert("RGBA")
-    out.alpha_composite(Image.new("RGBA", (W, 51), (64, 64, 64, 201)), (0, 140))
+    out.alpha_composite(Image.new("RGBA", (W, 51), (64, 64, 64, 201)), (0, start))
     out = out.convert("RGB")
     g = ImageDraw.Draw(out)
-    mid, bold, plain = 166, font(24, True), font(24)
+    mid, bold, plain = start + 26, font(24, True), font(24)
 
     g.text((16, mid), f"#{rank}", font=bold, fill=gold, anchor="lm")
     g.text((16 + g.textlength(f"#{rank} ", bold), mid), "Worldwide", font=plain, fill=gold, anchor="lm")
 
-    g.rounded_rectangle([512, 154, 565, 177], 4, fill=gold)
+    g.rounded_rectangle([512, start + 14, 565, start + 37], 4, fill=gold)
     g.text((538, mid), "LIVE", font=font(18, medium=True), fill="#5c4814", anchor="mm")
     # people icon, drawn large then shrunk for smooth edges
     k = 8
@@ -326,7 +341,7 @@ def add_top10_strip(card, rank, viewers):
         p.ellipse([(cx - r) * k, (head - r) * k, (cx + r) * k, (head + r) * k], fill=255)
         p.rounded_rectangle([(cx - half) * k, top * k, (cx + half) * k, bottom * k], 4 * k, fill=255)
         p.rectangle([(cx - half) * k, (bottom - 4) * k, (cx + half) * k, bottom * k], fill=255)
-    out.paste(gold, (468, 156), people.resize((32, 20), Image.LANCZOS))
+    out.paste(gold, (468, start + 16), people.resize((32, 20), Image.LANCZOS))
 
     count = f"{viewers:,}"
     g.text((456, mid), count, font=bold, fill=gold, anchor="rm")
@@ -334,8 +349,16 @@ def add_top10_strip(card, rank, viewers):
     return out
 
 
-def recent_flights_bar(reg):
+def blue_bar(label, x):
     bar = Image.new("RGB", (W, 67), "#327cb7")
+    g = ImageDraw.Draw(bar)
+    g.text((x, 34), label, font=font(26, True), fill=WHITE, anchor="lm")
+    g.line([(541, 27), (551, 37), (561, 27)], fill=WHITE, width=2, joint="curve")
+    return bar
+
+
+def recent_flights_bar(reg):
+    bar = blue_bar(f"Recent {reg} flights", 124)
     g = ImageDraw.Draw(bar)
     g.rectangle([60, 18, 95, 50], outline=WHITE, width=2)  # calendar
     g.line([(60, 26), (95, 26)], fill=WHITE, width=2)
@@ -344,15 +367,72 @@ def recent_flights_bar(reg):
     for x in (67, 76, 85):
         for y in (32, 41):
             g.rectangle([x, y, x + 3, y + 3], fill=WHITE)
-    g.text((124, 34), f"Recent {reg} flights", font=font(26, True), fill=WHITE, anchor="lm")
-    g.line([(541, 27), (551, 37), (561, 27)], fill=WHITE, width=2, joint="curve")
     return bar
 
 
-def assemble(card, flight, has_photo):
+def draw_times(g, y, labels, values, dot=None):
+    """One grey row with a departure and an arrival time, its top line at y."""
+    g.rectangle([0, y, W, y + 59], fill="#dddddd")
+    for line in ([0, y, W, y], [290, y, 290, y + 59], [0, y + 59, W, y + 59]):
+        g.line(line, fill=WHITE, width=4)
+    for x, right, label, ts in zip((13, 305), (276, 566), labels, values):
+        g.text((x, y + 17), label, font=font(22, medium=True), fill=LABEL)
+        clock = datetime.fromtimestamp(ts, ZoneInfo(TABLET_TZ)).strftime("%I:%M %p") if ts else "-"
+        clock, _, half = clock.partition(" ")
+        if half:
+            g.text((right, y + 40), half, font=font(15), fill=DARK, anchor="rs")
+            right -= g.textlength(half, font(15)) + 3
+        g.text((right, y + 40), clock, font=font(30), fill=DARK, anchor="rs")
+        if dot and ts and x > 290:
+            left = right - g.textlength(clock, font(30)) - 19
+            g.ellipse([left, y + 22, left + 13, y + 35], fill=dot)
+
+
+def hours_minutes(seconds):
+    hours, minutes = divmod(max(0, int(seconds)) // 60, 60)
+    return f"{hours:02}:{minutes:02}"
+
+
+def schedule_block(times, number, moment):
+    """For flights with a timetable: scheduled and real times, how far along it is, and the 'More' bar."""
+    planned, real = times["scheduled"], (times.get("real") or {}).get("departure")
+    eta, (flown, to_go) = (times.get("estimated") or {}).get("arrival"), times.get("distances") or (None, None)
+    block = Image.new("RGB", (W, 295), GREY)  # its top is at 619 on the card
+    g = ImageDraw.Draw(block)
+    draw_times(g, 2, ("SCHEDULED", "SCHEDULED"), (planned.get("departure"), planned.get("arrival")))
+    draw_times(g, 61, ("ACTUAL", "ESTIMATED"), (real, eta), DELAY_COLORS.get(times.get("delay_color")))
+    done = None
+    if real and eta and eta > real:
+        done = (moment - real) / (eta - real)
+    elif flown is not None and flown + to_go:
+        done = flown / (flown + to_go)
+    if done is not None:
+        x = round(13 + 554 * min(max(done, 0.037), 0.963))  # the plane stays on the line
+        g.rectangle([13, 153, 567, 156], fill="#cecece")
+        g.rectangle([13, 152, x - 20, 156], fill="#f8c126")
+        plane = plane_icon(44, fill="#6a6a6a")
+        block.paste(plane, (x - 22, 133), plane)
+    left = [f"{flown:,.0f} NM"] if flown is not None else []
+    right = [f"{to_go:,.0f} NM"] if to_go is not None else []
+    if real:
+        left.append(f"{hours_minutes(moment - real)} ago")
+    if eta:
+        right.append(f"in {hours_minutes(eta - moment)}")
+    g.text((13, 201), ", ".join(left), font=font(20, medium=True), fill=LABEL, anchor="lm")
+    g.text((567, 201), ", ".join(right), font=font(20, medium=True), fill=LABEL, anchor="rm")
+    bar = blue_bar(f"More {number} information", 133)
+    icon = Image.open(INFO_ICON).convert("RGBA")
+    bar.paste(icon, (50, 2), icon)
+    block.paste(bar, (0, 228))
+    return block
+
+
+def assemble(card, header, flight, has_photo, schedule=None):
     """Stack header, photo area, details, 'Recent flights' bar and altitude."""
     photo_part = card.crop((0, 140, W, 467)) if has_photo else Image.open(NO_PHOTO).convert("RGB")
-    parts = [card.crop((0, 0, W, 140)), photo_part, card.crop((0, 467, W, 930)),
+    middle = [card.crop((0, 467, W, 619)), schedule, card.crop((0, 681, W, 930))] if schedule else [
+        card.crop((0, 467, W, 930))]
+    parts = [header, photo_part, *middle,
              recent_flights_bar(flight.registration or "N/A"), card.crop((0, 930, W, H))]
     out = Image.new("RGB", (W, sum(p.height for p in parts)), GREY)
     y = 0
@@ -530,37 +610,43 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
     code = flight.aircraft_code or "N/A"
 
     # header (positions measured from the app)
-    g.rectangle([0, 0, W, 140], fill=DARK)
-    g.line([(58, 86), (36, 86)], fill=WHITE, width=3)
-    g.line([(46, 75), (35, 86), (46, 97)], fill=WHITE, width=3, joint="curve")
+    company, flown_by = details.get("airline") or {}, (details.get("owner") or {}).get("name")
+    flown_by = flown_by if company.get("name") and flown_by != company["name"] else None
+    header_h, up, middle = (155, 8, 93) if flown_by else (140, 0, 86)  # an extra line makes the header taller
+    g.rectangle([0, 0, W, header_h], fill=DARK)
+    g.line([(58, middle), (36, middle)], fill=WHITE, width=3)
+    g.line([(46, middle - 11), (35, middle), (46, middle + 11)], fill=WHITE, width=3, joint="curve")
     operator = (details.get("airline") or details.get("owner") or {}).get("name") or "Private owner"
     identification = details.get("identification") or {}
     title = identification.get("callsign") or flight.callsign
     title = None if title in ("", "N/A") else title
     number = (identification.get("number") or {}).get("default")
 
-    def badge(x, label, color):
-        width = g.textlength(label, font(18, True)) + 14
-        g.rounded_rectangle([x, 59, x + width, 86], 5, fill=color)
-        text(x + 7, 73, label, 18, WHITE, True, "lm")
+    def badge(x, label, color, ink=WHITE):
+        width = g.textlength(label, font(18, medium=True)) + 14
+        g.rounded_rectangle([x, 59 - up, x + width, 86 - up], 5, fill=color)
+        text(x + 7, 73 - up, label, 18, ink, anchor="lm", medium=True)
         return x + width + 7
 
     x = 93 if title else 100
     if title:
-        text(x, 74, title, 34.5, "#f5b81c", True, "lm")
+        text(x, 74 - up, title, 34.5, "#f5b81c", True, "lm")
         x += g.textlength(title, font(34.5, True)) + 9
         if number and number != title:
-            x = badge(x, number, "#a9a9a9")
+            x = badge(x, number, "#d5d3d4", "#4f4f4f")
     badge(x, code, "#0b639c")
-    text(93, 110, operator, 23.3, WHITE, anchor="lm", max_width=335)
+    text(93, 110 - up, operator, 23.3, WHITE, anchor="lm", max_width=335)
+    if flown_by:
+        text(93, 132, f"Operated by {flown_by}", 23.3, "#dadada", anchor="lm", max_width=345)
     logo = Image.open(LOGO).convert("RGBA")
     logo = logo.resize((114, round(114 * logo.height / logo.width)), Image.LANCZOS)
-    paste(logo, 446, 98)
+    paste(logo, 446, header_h - 42)
     # star (decoration only, the app hides it for the military and when there is no callsign)
     star = [(545, 55), (550, 65), (562, 66), (553, 74), (556, 86), (545, 80), (534, 86), (537, 74),
             (528, 66), (540, 65)]
     if title and not MILITARY.search(operator or ""):
         g.line(star + star[:2], fill=YELLOW, width=3, joint="curve")
+    header = im.crop((0, 0, W, header_h))
 
     # photo: fill the box, centre-cropped
     top, box_h = 140, 327
@@ -600,26 +686,11 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
     paste(plane_icon(52, fill=YELLOW), 264, 491)
 
     # times
-    def clock(kind, leg):
-        ts = (times.get(kind) or {}).get(leg)
-        if not ts:
-            return "-"
-        return datetime.fromtimestamp(ts, ZoneInfo(TABLET_TZ)).strftime("%I:%M %p")
-
-    def show_time(right, value):
-        clock_part, _, half = value.partition(" ")
-        if half:
-            text(right, 661, half, 15, anchor="rs")
-            right -= g.textlength(half, font(15)) + 3
-        text(right, 661, clock_part, 30, anchor="rs")
-
-    g.rectangle([0, 621, W, 680], fill="#dddddd")
-    for line in ([0, 621, W, 621], [290, 621, 290, 680], [0, 680, W, 680]):
-        g.line(line, fill=WHITE, width=4)
-    text(13, 638, "ACTUAL", 22, LABEL, medium=True)
-    show_time(276, clock("real", "departure"))
-    text(305, 638, "ESTIMATED", 22, LABEL, medium=True)
-    show_time(566, clock("estimated", "arrival"))
+    planned = times.get("scheduled") or {}
+    schedule = schedule_block(times, number or title or "flight", moment or time.time()) \
+        if planned.get("departure") and planned.get("arrival") else None
+    draw_times(g, 621, ("ACTUAL", "ESTIMATED"), ((times.get("real") or {}).get("departure"),
+                                                 (times.get("estimated") or {}).get("arrival")))
 
     # aircraft block
     g.rectangle([0, 683, 89, H], fill="#dcdcdc")
@@ -650,9 +721,9 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
     paste(altitude_icon(), 0, 943)
     pair(118, 948, "BAROMETRIC ALTITUDE", f"{flight.altitude:,} ft", 220)
     pair(350, 948, "VERTICAL SPEED", f"{flight.vertical_speed:+,} fpm" if flight.vertical_speed else "0 fpm", 215)
-    out = assemble(im, flight, photo is not None)
+    out = assemble(im, header, flight, photo is not None, schedule)
     if top10:
-        out = add_top10_strip(out, *top10)
+        out = add_top10_strip(out, *top10, start=header_h)
     if only_card:
-        return out.crop((0, 38, W, 1090))  # the status bar's space at the top isn't needed
+        return out.crop((0, 38, W, out.height - 17))  # the status bar's space at the top isn't needed
     return add_tablet_bars(add_map_area(out, map_picture), moment or time.time())

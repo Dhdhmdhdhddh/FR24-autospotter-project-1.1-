@@ -7,6 +7,7 @@
 import argparse
 import asyncio
 import functools
+import math
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -48,7 +49,52 @@ async def _fetch(flight_id, login):
             await log_in(fr24)
         http = fr24.http
         response = await playback(http.client, PlaybackParams(flight_id=flight_id), http.json_headers, http.auth)
-        return response, http.grpc_headers
+        return response, http.grpc_headers, await _fetch_timetable(http, flight_id, response) if login else {}
+
+
+async def _fetch_timetable(http, flight_id, response):
+    """Recordings leave out the scheduled times, but FR24's flight list has them, one year back with Gold.
+    {} for flights without a timetable, like the military, or older ones."""
+    from fr24.json import FlightListParams, flight_list
+    try:
+        flight = response.json()["result"]["response"]["data"]["flight"]
+        number = ((flight.get("identification") or {}).get("number") or {}).get("default")
+        last = max(p["timestamp"] for p in flight["track"])
+        now = datetime.now(timezone.utc).timestamp()
+        if not number or now - last > 366 * 86400:
+            return {}
+        until = int(last + 86400)
+        for when in ([until, "now"] if until < now else ["now"]):
+            answer = await flight_list(http.client, FlightListParams(flight=number, limit=100, timestamp=when),
+                                       http.json_headers, http.auth)
+            rows = ((answer.json().get("result") or {}).get("response") or {}).get("data") or []
+            for row in rows:
+                if row["identification"].get("id") == flight_id:
+                    return {"scheduled": row["time"].get("scheduled") or {},
+                            "delay_color": (row.get("status") or {}).get("icon")}
+            if now - last > 7 * 86400:
+                break
+    except Exception as e:  # the card still works without, like a flight with no timetable
+        print(f"Scheduled times not available: {type(e).__name__}")
+    return {}
+
+
+def distance(a, b):
+    """Nautical miles between two (latitude, longitude) points."""
+    lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 2 * 3440.065 * math.asin(min(1, math.sqrt(h)))
+
+
+def distances(flight, point):
+    """(from the departure airport, to the arrival airport), or None if an airport is unknown."""
+    here, result = (point["latitude"], point["longitude"]), []
+    for which in ("origin", "destination"):
+        place = ((flight.get("airport") or {}).get(which) or {}).get("position") or {}
+        if place.get("latitude") is None or place.get("longitude") is None:
+            return None
+        result.append(distance((place["latitude"], place["longitude"]), here))
+    return tuple(result)
 
 
 async def _fetch_surroundings(moment, edges, headers):
@@ -86,7 +132,7 @@ def fetch_flight(flight_id, login=True):
     flight_id = flight_id.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{6,9}", flight_id):
         raise UserError("That doesn't look like a flight ID. It should look like 4333002e.")
-    response, headers = asyncio.run(_fetch(flight_id, login))
+    response, headers, timetable = asyncio.run(_fetch(flight_id, login))
     if response.status_code != 200:
         raise UserError(f"FR24 couldn't give me that flight (code {response.status_code}).")
     data = ((response.json().get("result") or {}).get("response") or {}).get("data") or {}
@@ -94,6 +140,7 @@ def fetch_flight(flight_id, login=True):
     if not flight.get("track"):
         raise UserError("FR24 has no recording for that flight. The ID may be wrong or too old.")
     flight["track"].sort(key=lambda p: p["timestamp"])
+    flight["timetable"] = timetable
     flight["grpc_headers"] = headers  # keeps the login for the nearby planes, so there's only one per card
     return flight
 
@@ -227,7 +274,8 @@ def card_inputs(flight, moment):
         "identification": ident, "airline": flight.get("airline") or (
             None if flight.get("owner") else airline_from_callsign(ident.get("callsign"))), "owner": flight.get("owner"),
         "airport": flight.get("airport"),
-        "time": {"real": {"departure": departure(flight)}, "estimated": {"arrival": landing_or_eta(flight)}},
+        "time": {"real": {"departure": departure(flight)}, "estimated": {"arrival": landing_or_eta(flight)},
+                 **(flight.get("timetable") or {}), "distances": distances(flight, point)},
         "aircraft": {"model": model, "hex": plane.get("modes"), "msn": plane.get("serialNo"),
                      "images": flight.get("aircraftImages") or {},
                      "age": None if years is None else f"{years} year{'' if years == 1 else 's'}",

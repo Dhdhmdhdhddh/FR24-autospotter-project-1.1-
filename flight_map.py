@@ -211,8 +211,11 @@ def draw_map(track, moment, type_code, flight_id=None, traffic=(), airports=()):
     lat, lon, heading, feet = position_at(track, moment)
     icon = icon_for(type_code)
     for p in traffic:
-        if p["id"] == flight_id:  # FR24's own position beats our guess between recorded points
-            lat, lon, heading, icon = p["lat"], p["lon"], p["heading"], p["icon"]
+        if p["id"] == flight_id:
+            icon = p["icon"]
+            if moment - max(q["timestamp"] for q in track if q["timestamp"] <= moment) > 60:
+                # FR24's own position beats our guess when the recording has a hole
+                lat, lon, heading = p["lat"], p["lon"], p["heading"]
     picture, credit = google_map(lat, lon) or (Image.new("RGB", (WIDTH, HEIGHT), "#808080"), None)
     home_x, home_y = to_world(lat, lon)
 

@@ -463,9 +463,9 @@ def add_tablet_bars(screen, moment):
     b.rounded_rectangle([3.5 * scale, 0, 10.5 * scale, 8 * scale], 1.5 * scale, fill=90)
     b.rounded_rectangle([0, 3 * scale, 14 * scale - 1, 21 * scale - 1], 3 * scale, fill=90)
     charged = shape.point(lambda v: 240 if v else 0)
-    empty = round((20.5 - 0.16 * battery) * scale)
+    empty = 0 if battery == 100 else round((20.5 - 0.16 * battery) * scale)  # all white when full, tip included
     shape.paste(charged.crop((0, empty, shape.width, shape.height)), (0, empty))
-    if charging:  # a bolt: white over the empty part, cut out of the full part
+    if charging and battery < 100:  # a bolt: white over the empty part, cut out of the full part
         bolt = Image.new("L", shape.size)
         corners = [(5.5, 6.3), (8.6, 6.3), (7.7, 9.6), (10.6, 10.1), (4.7, 17), (5.9, 12.7), (3.1, 11.8)]
         ImageDraw.Draw(bolt).polygon([(x * scale, y * scale) for x, y in corners], fill=255)

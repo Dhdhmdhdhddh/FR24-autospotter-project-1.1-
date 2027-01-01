@@ -133,6 +133,7 @@ export default {
       if (!ask) return whisper("I don't know that form.");
       const filled = (name) => (interaction.data.components ?? []).map((c) => c.component).find((c) => c?.custom_id === name);
       const typed = (filled("time")?.value ?? "").trim();
+      console.log("Time form:", `id:${ask.id} time:${typed} view:${filled("view")?.values?.[0] ?? ""}`);
       if (typed ? !isTime(typed) : ask.guess) return whisper("Write the time like `17:30`. It's in UTC.");
       const time = typed || "~" + new Date().toISOString().slice(0, 16).replace("T", " ");
       ctx.waitUntil(wakeGitHub(interaction, { run: "cardmake", branch: ask.branch }, { id: ask.id, time, view: filled("view")?.values?.[0] }, env));
@@ -142,7 +143,8 @@ export default {
 
     const options = Object.fromEntries((interaction.data.options ?? []).map((o) => [o.name, String(o.value).trim()]));
     // only Cloudflare's private log sees this, to find out what went wrong with a command
-    console.log("Command:", `/${interaction.data.name}`, Object.entries(options).map(([name, value]) => `${name}:${value}`).join(" "));
+    console.log("Command:", `/${interaction.data.name}`, Object.entries(options).map(([name, value]) =>
+      `${name}:${name === "photo" ? interaction.data.resolved?.attachments?.[value]?.filename ?? value : value}`).join(" "));
     const command = COMMANDS.get(interaction.data.name);
     if (command.run === "findflight") { // the date and time travel together, GitHub checks them
       if (options.time && !options.date) return whisper("Add the date too, like `08-25-2026`.");

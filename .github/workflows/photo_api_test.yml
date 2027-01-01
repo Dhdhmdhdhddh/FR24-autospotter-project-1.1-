@@ -1,0 +1,20 @@
+name: Photo API test
+on:
+  push:
+    branches: [claude/clever-darwin-20blv2]
+    paths: [.github/workflows/photo_api_test.yml]
+permissions:
+  contents: read
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: pip install -q requests FlightRadarAPI==1.7.1 beautifulsoup4 "fr24[httpx]==0.4.2"
+      - run: |
+          python -c "import monitor as m; p = m.get_planespotters_photo('9M-MRO'); print('RESULT', p); print('CREDIT', p and m.photo_credit(p))"
+        env:
+          PHOTO_CONTACT: ${{ github.server_url }}/${{ github.repository }}

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import requests
 
+import blue_card
 import card
 import flight_map
 
@@ -368,6 +369,11 @@ def make_card(flight, when, path, top10="look up", only_card=False):
     top10: (rank, viewers), None for no viewers bar, or "look up" to ask the top 10 channel."""
     moment = pick_moment(flight, when)
     position, details = card_inputs(flight, moment)
+    if moment < blue_card.UNTIL:
+        blue_card.make(position, details, point_at(flight["track"], moment), flight["track"], moment,
+                       lambda edges: asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"])),
+                       only_card).save(path)
+        return moment, None
     photo, credit = card.fetch_photo(details)
     unnamed = not position.callsign
     if top10 == "look up":

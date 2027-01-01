@@ -9,6 +9,7 @@ import requests
 import findflight
 import replay
 from discord_utils import button_rows, card_button, send_discord
+from working import cancel_button
 
 
 def reply(target, text, image=None, buttons=()):
@@ -65,7 +66,7 @@ def main():
     print(f"::add-mask::{target.split('/')[-1]}")
     try:
         text, image, buttons = run(inputs["command"], inputs["flight_id"], inputs.get("time"),
-                                   lambda message: reply(target, message))
+                                   lambda message: reply(target, message, buttons=[cancel_button()]))
     except replay.UserError as e:
         text, image, buttons = str(e), None, []
     except Exception as e:

@@ -13,12 +13,14 @@ import logging
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import requests
 from fr24 import FR24, BoundingBox
 from fr24.grpc import LiveFeedParams, live_feed
 from fr24.proto import parse_data
 from fr24.proto.v1_pb2 import LiveFeedResponse
 
 from discord_utils import card_button, send_discord
+from top10 import fetch_top_flights
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
@@ -28,6 +30,13 @@ DISCORD_WEBHOOK_SQUAWK  = os.environ.get("DISCORD_WEBHOOK_SQUAWK", "")
 # Emergency flight IDs per UTC day, read by daily_summary.py for the daily squawk count
 SQUAWK_LOG_FILE = "squawk_log.json"
 SQUAWK_LOG_DAYS = 3
+
+# Emergencies and which cards they got: {flight ID: {"since": unix time, "card": bool, "top10": bool, "name": text}}
+CARDS_FILE     = "emergency_cards.json"
+CARD_SQUAWKS   = ("7500", "7700")  # radio failures are common and mostly harmless
+CARD_MIN_AGE   = 100        # seconds; 1 in 5 emergencies is gone by the next scan, so wait for a second sighting
+TOP10_WATCH    = 60 * 60    # seconds to keep looking for it in the top 10; they get there within 41 minutes
+CARDS_FORGET   = 24 * 3600
 
 SQUAWK_WATCH = ["7500", "7600", "7700"]
 QUERY_DELAY  = 1   # seconds between lookups
@@ -128,6 +137,62 @@ def record_squawks(flights):
         log.warning(f"Could not save squawk log: {e}")
 
 
+def order_card(flight_id, note, top10=None):
+    """Start commands.yml, which draws the card and posts it. A separate run, because it takes a while."""
+    repo, branch = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_REF_NAME")
+    try:
+        r = requests.post(
+            f"https://api.github.com/repos/{repo}/actions/workflows/commands.yml/dispatches", timeout=15,
+            headers={"Authorization": f"Bearer {os.environ.get('GITHUB_TOKEN')}", "Accept": "application/vnd.github+json"},
+            json={"ref": branch, "inputs": {"command": "emergencycard", "flight_id": flight_id, "note": note,
+                                            "top10": f"{top10[0]}/{top10[1]}" if top10 else ""}})
+        log.info(f"Emergency card for {flight_id}, top 10 {top10}: GitHub said {r.status_code}")
+        return r.ok
+    except Exception as e:
+        log.warning(f"Could not order the card for {flight_id}: {type(e).__name__}")
+        return False
+
+
+def top10_places():
+    """{flight ID: (rank, viewers)} right now. Empty if FR24 doesn't answer."""
+    return {f"{int(f['flight_id']):x}": (rank, int(f.get("live_clicks") or 0))
+            for rank, f in enumerate(asyncio.run(fetch_top_flights())[:10], 1) if f.get("flight_id")}
+
+
+def order_cards(flights):
+    """One card per emergency, and a second one with the viewers bar if it reaches the top 10 later."""
+    try:
+        with open(CARDS_FILE) as f:
+            before = json.load(f)
+    except Exception:
+        before = {}
+    now = int(time.time())
+    cards = {i: dict(c) for i, c in before.items() if now - c["since"] < CARDS_FORGET}
+    emergencies = {f.id: f for f in flights if f.id and f.squawk in CARD_SQUAWKS and (f.altitude or 0) > 0}
+
+    for flight_id, f in emergencies.items():
+        cards.setdefault(flight_id, {"since": now, "card": False, "top10": False,
+                                     "name": f.callsign or f.registration or "A plane"})
+    new = [i for i in emergencies if not cards[i]["card"] and now - cards[i]["since"] >= CARD_MIN_AGE]
+    waiting = [i for i, c in cards.items() if c["card"] and not c["top10"] and now - c["since"] < TOP10_WATCH]
+    places = top10_places() if new or waiting else {}
+
+    for i in new:
+        squawk = emergencies[i].squawk
+        meaning, name = SQUAWK_MEANINGS[squawk], cards[i]["name"]
+        if order_card(i, f"{meaning}: **{name}** is squawking {squawk}", places.get(i)):
+            cards[i].update(card=True, top10=i in places)
+    for i in waiting:
+        if i in places:
+            rank, viewers = places[i]
+            cards[i]["top10"] = order_card(
+                i, f"📈 **{cards[i]['name']}** is now #{rank} most tracked, with {viewers:,} watching", places[i])
+
+    if cards != before:
+        with open(CARDS_FILE, "w") as f:
+            json.dump(cards, f, indent=1, sort_keys=True)
+
+
 def fmt(v):
     return str(v) if v not in [None, "", "None", "N/A"] else "N/A"
 
@@ -204,6 +269,10 @@ def main():
         time.sleep(1.5)
 
     record_squawks(flights)
+    try:
+        order_cards(flights)
+    except Exception as e:  # the alerts matter more than the cards
+        log.error(f"Emergency cards failed: {e!r}")
     log.info("Done.")
     if error:
         sys.exit(1)  # turn the GitHub run red

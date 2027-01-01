@@ -3,6 +3,7 @@ Shared Discord sender with rate-limit handling, and the "Make card" buttons.
 """
 
 import functools
+import json
 import os
 import time
 import logging
@@ -51,12 +52,12 @@ def webhook_channel(webhook_url):
         return None
 
 
-def send_discord(webhook_url, content=None, embed=None, embeds=None, buttons=None):
-    """Post to a Discord webhook. Retries on rate limits and server errors.
+def send_discord(webhook_url, content=None, embed=None, embeds=None, buttons=None, image=None):
+    """Post to a Discord webhook. Retries on rate limits and server errors. image: path of a PNG to attach.
     Returns True if Discord accepted the message.
 
-    Buttons only work on the bot's own posts, so with buttons the bot posts to the webhook's channel.
-    If it can't, the webhook posts it without them."""
+    Buttons only work on the bot's own posts, so with buttons (and for cards, to match) the bot posts to the
+    webhook's channel. If it can't, the webhook posts it without them."""
     if not webhook_url:
         return False
     payload = {"allowed_mentions": {"parse": []}}  # never ping anyone
@@ -68,18 +69,23 @@ def send_discord(webhook_url, content=None, embed=None, embeds=None, buttons=Non
         payload["embeds"] = embeds
 
     token = os.environ.get("DISCORD_BOT_TOKEN")
-    if buttons and token and (channel := webhook_channel(webhook_url)):
-        if _post(f"{API}/channels/{channel}/messages", {**payload, "components": button_rows(buttons)},
-                 {"Authorization": f"Bot {token}", "User-Agent": "DiscordBot (autospotter, 1.0)"}):
+    if (buttons or image) and token and (channel := webhook_channel(webhook_url)):
+        if _post(f"{API}/channels/{channel}/messages", {**payload, "components": button_rows(buttons or [])},
+                 {"Authorization": f"Bot {token}", "User-Agent": "DiscordBot (autospotter, 1.0)"}, image):
             return True
         log.warning("The bot couldn't post, so the webhook does it without buttons")
-    return _post(webhook_url, payload)
+    return _post(webhook_url, payload, image=image)
 
 
-def _post(url, payload, headers=None):
+def _post(url, payload, headers=None, image=None):
+    body = {"json": payload}
+    if image:
+        with open(image, "rb") as f:
+            body = {"files": {"payload_json": (None, json.dumps(payload), "application/json"),
+                              "files[0]": ("card.png", f.read(), "image/png")}}
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            r = requests.post(url, json=payload, headers=headers, timeout=10)
+            r = requests.post(url, **body, headers=headers, timeout=30 if image else 10)
         except Exception as e:  # only the type: the full text contains the webhook's address
             log.warning(f"Discord send failed (attempt {attempt}/{MAX_ATTEMPTS}): {type(e).__name__}")
             time.sleep(2 * attempt)

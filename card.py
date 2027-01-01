@@ -395,13 +395,42 @@ def add_map_area(card, map_picture=None):
     return out
 
 
-def add_tablet_bars(screen, moment, battery=None):
+def tablet_day(date):
+    """One made-up but fixed day: (unplugged at, plugged in at, lowest charge, how busy each half hour is)."""
+    dice = random.Random(f"battery {date}")
+    zone = ZoneInfo(TABLET_TZ)
+    wake = datetime(date.year, date.month, date.day, 10, tzinfo=zone).timestamp() + dice.randint(-20, 20) * 60
+    night = date + timedelta(days=1)
+    bed = datetime(night.year, night.month, night.day, 2, 15, tzinfo=zone).timestamp() + dice.randint(-60, 60) * 60
+    return wake, bed, dice.randint(3, 15), [dice.uniform(0.5, 1.5) for _ in range(40)]
+
+
+def tablet_battery(moment):
+    """(percent, charging): full at about 10 AM, down all day, on the charger from late at night."""
+    date = datetime.fromtimestamp(moment, ZoneInfo(TABLET_TZ)).date()
+    if moment < tablet_day(date)[0]:
+        date -= timedelta(days=1)  # still last night
+    wake, bed, low, busy = tablet_day(date)
+    if moment < bed:
+        def used(until):
+            halves, part = divmod((until - wake) / 1800, 1)
+            return sum(busy[:int(halves)]) + busy[int(halves)] * part
+        return round(100 - (100 - low) * used(moment) / used(bed)), False
+    hours = (moment - bed) / 3600  # quick up to 80%, then slower, like a real charger
+    to_80 = (80 - low) / 50
+    return int(min(low + 50 * hours if hours < to_80 else 80 + 20 * (hours - to_80), 100)), True
+
+
+def tablet_notifications(moment, catalog):
+    """Three icons. Every half hour a new one comes in at the front and the last one drops off."""
+    half_hour = int(moment // 1800)
+    return [random.Random(f"icon {half_hour - age}").choice(catalog) for age in range(3)]
+
+
+def add_tablet_bars(screen, moment):
     """The tablet's status bar, the app's bottom toolbar and the tablet's navigation bar."""
     local = datetime.fromtimestamp(moment, ZoneInfo(TABLET_TZ))
-    # charge and notifications are made up, but steady: cards from the same hour show the same ones
-    steady = random.Random(int(moment // 3600))
-    if battery is None:
-        battery = steady.randint(35, 95)
+    battery, _charging = tablet_battery(moment)  # made up, but always the same for the same moment
     icons = Image.open(TABLET_ICONS).convert("RGBA")
     g = ImageDraw.Draw(screen)
     light = "#f0f0f0"
@@ -418,8 +447,7 @@ def add_tablet_bars(screen, moment, battery=None):
     g.text((x, 28), day, font=font(25), fill=light, anchor="ls")
     x = round(x + g.textlength(day, font(25)) + 14)
     # three from the catalog, repeats allowed like on the real tablet, then a dot for "more"
-    catalog = sorted(NOTIFICATION_ICONS.glob("*.png"))
-    for path in steady.choices(catalog, k=3):
+    for path in tablet_notifications(moment, sorted(NOTIFICATION_ICONS.glob("*.png"))):
         part = Image.open(path).convert("RGBA")
         screen.paste(part, (x, 6), part)
         x += 33

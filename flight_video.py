@@ -30,6 +30,9 @@ SIZE = (1280, 800)
 CARD_EVERY = 6  # frames between two looks of the card, numbers that change faster can't be read
 LOW = 10000  # feet: below this, time runs slower, because that's where things happen
 SLOWER = 3
+SPEED = 200  # seconds of flight in one second of video, for short parts. Longer ones have to go faster
+SHORTEST, LONGEST = 15, 60  # seconds of video
+MOST_MOMENTS = 150  # how often FR24 gets asked for the planes around, roughly
 MAX_BYTES = 9_300_000  # Discord takes 10 MB
 MARGIN = 350  # card pixels around the view where nearby planes are asked for, so they fly in from outside
 TILE_ZOOM = math.floor(fm.ZOOM)
@@ -56,13 +59,14 @@ class Path3D:
         return (lon / 360 + 0.5) * fm.WORLD, fm.to_world(lat, lon)[1], heading, feet
 
 
-def frame_times(path, start, end, seconds):
-    """The moment each frame shows. Near the ground time runs slower."""
+def frame_times(path, start, end, seconds=None):
+    """The moment each frame shows. Near the ground time runs slower. Without seconds it picks a length that fits."""
     t = np.arange(start, end + 1)
     weight = np.where(np.interp(t, path.times, path.feet) < LOW, SLOWER, 1).astype(float)
     smooth = np.hanning(121)
     weight = np.convolve(np.pad(weight, 60, mode="edge"), smooth / smooth.sum(), mode="valid")
     used = np.concatenate([[0], np.cumsum(weight)[:-1]])
+    seconds = seconds or min(max(used[-1] / SPEED, SHORTEST), LONGEST)
     return np.interp(np.linspace(0, used[-1], round(seconds * FPS)), used, t)
 
 
@@ -107,9 +111,10 @@ async def _snapshots(path, times, headers):
 
 def snapshot_times(path, start, end):
     times, t = [], start
+    slack = max((end - start) / MOST_MOMENTS, 60)
     while t < end:
         times.append(t)
-        t += 60 if path.at(t)[3] < LOW else 120
+        t += 60 if path.at(t)[3] < LOW else max(120, slack)
     return [*times, end]
 
 
@@ -169,6 +174,16 @@ def fetch_map(path, times, folder):
     if not key:
         print("No Google map: GOOGLE_MAPS_KEY isn't set")
         return []
+    try:
+        return _fetch_tiles(path, times, need, folder, key)
+    except (RuntimeError, KeyError, ValueError, OSError) as e:
+        print(f"Google map failed: {e}")
+        for tile in folder.glob("*.png"):
+            tile.unlink()
+        return []
+
+
+def _fetch_tiles(path, times, need, folder, key):
     with requests.Session() as http, ThreadPoolExecutor(8) as pool:
         session = fm.google_get(http, "/v1/createSession", key, mapType="satellite", layerTypes=["layerRoadmap"],
                                 language="en-US", region="US", scale="scaleFactor2x", highDpi=True).json()["session"]
@@ -311,7 +326,7 @@ def draw_part(job):
     return str(out)
 
 
-def make_video(flight, path_out, start=None, end=None, seconds=60, folder=Path("video_parts")):
+def make_video(flight, path_out, start=None, end=None, seconds=None, folder=Path("video_parts")):
     folder = Path(folder)
     (folder / "tiles").mkdir(parents=True, exist_ok=True)
     for old in folder.glob("part*"):
@@ -322,9 +337,13 @@ def make_video(flight, path_out, start=None, end=None, seconds=60, folder=Path("
         print(f"{what}: {time.time() - clock:.0f} s", flush=True)
     path = Path3D(flight["track"])
     takeoff, landing = replay.flight_span(flight)
+    last = (landing or path.times[-1]) + 60
     start = start or max(takeoff - 30, path.times[0])
-    end = end or min((landing or path.times[-1]) + 60, path.times[-1])
+    end = end or min(last, path.times[-1])
+    if end - start < 120:
+        raise replay.UserError("That part is too short. Pick at least 2 minutes, with `to` after `from`.")
     times = frame_times(path, start, end, seconds)
+    seconds = len(times) / FPS
     ident = flight["identification"]
     own_id = f"{ident['id']:x}" if isinstance(ident.get("id"), int) else ident.get("id")
     saved = folder / "around.json"  # only for trying things out again
@@ -354,7 +373,8 @@ def make_video(flight, path_out, start=None, end=None, seconds=60, folder=Path("
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(folder / "parts.txt"),
                         "-c:v", "libx264", "-preset", "medium", "-b:v", str(min(rate, 6_000_000)), "-pass", str(step), "-passlogfile", str(folder / "pass"),
                         "-pix_fmt", "yuv420p", "-movflags", "+faststart", *(["-f", "null", "-"] if step == 1 else [str(path_out)])], check=True)
-    done(f"Video, {Path(path_out).stat().st_size / 1e6:.1f} MB")
+    done(f"Video, {seconds:.0f} s, {Path(path_out).stat().st_size / 1e6:.1f} MB")
+    return start, end, seconds
 
 
 def main():
@@ -363,7 +383,7 @@ def main():
     parser.add_argument("out")
     parser.add_argument("--start", help="UTC, like 21:10")
     parser.add_argument("--end")
-    parser.add_argument("--seconds", type=float, default=60)
+    parser.add_argument("--seconds", type=float, help="length of the video, otherwise it picks one that fits")
     parser.add_argument("--folder", default="video_parts")
     args = parser.parse_args()
     flight = replay.fetch_flight(args.flight_id, login=bool(os.environ.get("FR24_USERNAME")))

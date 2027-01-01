@@ -116,6 +116,18 @@ async function wakeGitHub(interaction, { run, branch }, options, env) {
   });
 }
 
+// Every command with everything typed in it, kept forever in our own private database (the binding LOG).
+// Cloudflare's log gets it too, but forgets it after a few days.
+async function remember(env, command, boxes) {
+  console.log("Command:", command, Object.entries(boxes).map(([name, value]) => `${name}:${value}`).join(" "));
+  try {
+    await env.LOG?.prepare("INSERT INTO commands (time, command, boxes) VALUES (?1, ?2, ?3)")
+      .bind(new Date().toISOString(), command, JSON.stringify(boxes)).run();
+  } catch (error) { // the command itself should still work
+    console.error("Not saved:", String(error));
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") return new Response(`FR24 autospotter is listening for ${COMMANDS.size} commands, card buttons, cancel buttons and forms.`);
@@ -140,7 +152,7 @@ export default {
       if (!ask) return whisper("I don't know that form.");
       const filled = (name) => (interaction.data.components ?? []).map((c) => c.component).find((c) => c?.custom_id === name);
       const typed = (filled("time")?.value ?? "").trim();
-      console.log("Time form:", `id:${ask.id} time:${typed} view:${filled("view")?.values?.[0] ?? ""}`);
+      ctx.waitUntil(remember(env, "time form", { id: ask.id, time: typed, view: filled("view")?.values?.[0] ?? "" }));
       if (typed ? !isTime(typed) : ask.guess) return whisper("Write the time like `17:30`. It's in UTC.");
       const time = typed || "~" + new Date().toISOString().slice(0, 16).replace("T", " ");
       ctx.waitUntil(wakeGitHub(interaction, { run: "cardmake", branch: ask.branch }, { id: ask.id, time, view: filled("view")?.values?.[0] }, env));
@@ -149,9 +161,8 @@ export default {
     if (interaction.type !== 2 || !COMMANDS.has(interaction.data.name)) return whisper("I don't know that command.");
 
     const options = Object.fromEntries((interaction.data.options ?? []).map((o) => [o.name, String(o.value).trim()]));
-    // only Cloudflare's private log sees this, to find out what went wrong with a command
-    console.log("Command:", `/${interaction.data.name}`, Object.entries(options).map(([name, value]) =>
-      `${name}:${name === "photo" ? interaction.data.resolved?.attachments?.[value]?.filename ?? value : value}`).join(" "));
+    const photo = interaction.data.resolved?.attachments?.[options.photo]?.filename; // the option itself is only a number
+    ctx.waitUntil(remember(env, `/${interaction.data.name}`, { ...options, ...(photo && { photo }) }));
     const command = COMMANDS.get(interaction.data.name);
     if (command.run === "findflight") { // the date and time travel together, GitHub checks them
       if (options.time && !options.date) return whisper("Add the date too, like `08-25-2026`.");

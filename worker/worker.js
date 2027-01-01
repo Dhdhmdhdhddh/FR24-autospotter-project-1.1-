@@ -8,8 +8,10 @@ const REPO = "Dhdhmdhdhddh/FR24-autospotter-project-1.1-";
 const COMMANDS = new Map([
   ["idcheck", { run: "idcheck", branch: "main" }],
   ["cardmake", { run: "cardmake", branch: "main" }],
+  ["findflight", { run: "findflight", branch: "main" }],
   ["testidcheck", { run: "idcheck", branch: "test" }],
   ["testcardmake", { run: "cardmake", branch: "test" }],
+  ["testfindflight", { run: "findflight", branch: "test" }],
 ]);
 
 const hexToBytes = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
@@ -33,23 +35,34 @@ function readButton(name) {
   return { job: { run: "cardmake", branch }, options: { id, time }, flags: who === "private" ? 64 : 0 };
 }
 
+const askGitHub = (path, env, body) => fetch(`https://api.github.com/repos/${REPO}/actions/${path}`, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+    Accept: "application/vnd.github+json",
+    "User-Agent": "fr24-autospotter",
+  },
+  body: body && JSON.stringify(body),
+});
+
+// The Cancel button from working.py
+async function cancel(run, env) {
+  const response = await askGitHub(`runs/${run}/cancel`, env);
+  if (response.ok) return answer({ type: 7, data: { content: "Cancelled.", components: [] } }); // changes the message itself
+  if (response.status === 409) return whisper("Too late, it's already finished.");
+  console.error("GitHub said", response.status, await response.text());
+  return whisper(`I couldn't cancel it (code ${response.status}).`);
+}
+
 async function wakeGitHub(interaction, { run, branch }, options, env) {
-  const response = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/commands.yml/dispatches`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-      Accept: "application/vnd.github+json",
-      "User-Agent": "fr24-autospotter",
+  const response = await askGitHub("workflows/commands.yml/dispatches", env, {
+    ref: branch,
+    inputs: {
+      command: run,
+      flight_id: options.id ?? "",
+      time: options.time ?? "",
+      reply_to: `${interaction.application_id}/${interaction.token}`,
     },
-    body: JSON.stringify({
-      ref: branch,
-      inputs: {
-        command: run,
-        flight_id: options.id ?? "",
-        time: options.time ?? "",
-        reply_to: `${interaction.application_id}/${interaction.token}`,
-      },
-    }),
   });
   if (response.ok) return;
   console.error("GitHub said", response.status, await response.text());
@@ -62,7 +75,7 @@ async function wakeGitHub(interaction, { run, branch }, options, env) {
 
 export default {
   async fetch(request, env, ctx) {
-    if (request.method !== "POST") return new Response(`FR24 autospotter is listening for ${COMMANDS.size} commands and card buttons.`);
+    if (request.method !== "POST") return new Response(`FR24 autospotter is listening for ${COMMANDS.size} commands, card buttons and cancel buttons.`);
     const body = await request.text();
     if (!(await isFromDiscord(request, body, env.DISCORD_PUBLIC_KEY ?? PUBLIC_KEY))) {
       return new Response("Not from Discord", { status: 401 });
@@ -70,6 +83,8 @@ export default {
     const interaction = JSON.parse(body);
     if (interaction.type === 1) return answer({ type: 1 }); // Discord checking that we're here
     if (interaction.type === 3) {
+      const running = /^cancel:(\d{6,15})$/.exec(interaction.data.custom_id ?? "");
+      if (running) return cancel(running[1], env);
       const button = readButton(interaction.data.custom_id);
       if (!button) return whisper("I don't know that button.");
       ctx.waitUntil(wakeGitHub(interaction, button.job, button.options, env));
@@ -78,13 +93,20 @@ export default {
     if (interaction.type !== 2 || !COMMANDS.has(interaction.data.name)) return whisper("I don't know that command.");
 
     const options = Object.fromEntries((interaction.data.options ?? []).map((o) => [o.name, String(o.value).trim()]));
+    const command = COMMANDS.get(interaction.data.name);
+    if (command.run === "findflight") { // the date and time travel together, GitHub checks them
+      if (options.time && !options.date) return whisper("Add the date too, like `08-25-2026`.");
+      const when = [options.date, options.time].filter(Boolean).join(" ");
+      ctx.waitUntil(wakeGitHub(interaction, command, { id: options.flight, time: when }, env));
+      return answer({ type: 5 });
+    }
     if (!/^[0-9a-f]{6,9}$/i.test(options.id ?? "")) {
       return whisper("That doesn't look like a flight ID. It should look like `4333002e`.");
     }
     if (options.time && !/^(\d{4}-\d\d-\d\d[ T])?\d{1,2}:\d\d$/.test(options.time)) {
       return whisper("Write the time like `07:30`, or `2026-12-31 07:30` with the date. It's in UTC.");
     }
-    ctx.waitUntil(wakeGitHub(interaction, COMMANDS.get(interaction.data.name), options, env));
+    ctx.waitUntil(wakeGitHub(interaction, command, options, env));
     return answer({ type: 5 }); // "thinking…" until GitHub fills in the answer
   },
 };

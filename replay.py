@@ -201,6 +201,19 @@ def airline_from_callsign(callsign):
     return {"name": name} if name else None
 
 
+def years_old(age, moment):
+    """FR24 gives the plane's age today. For older flights, work it out from the build date ('May 2002')."""
+    years = age.get("years")
+    if years is None or datetime.now(timezone.utc).timestamp() - moment < 30 * 86400:
+        return years
+    try:
+        built = datetime.strptime(age.get("date") or "", "%b %Y")
+    except ValueError:
+        return years
+    day = datetime.fromtimestamp(moment, timezone.utc)
+    return max((day.year - built.year) * 12 + day.month - built.month, 0) // 12
+
+
 def card_inputs(flight, moment):
     """The replay in the shape card.render_card expects, frozen at this moment."""
     point = point_at(flight["track"], moment)
@@ -208,7 +221,7 @@ def card_inputs(flight, moment):
     plane = aircraft.get("identification") or {}
     model = aircraft.get("model") or {}
     age = plane.get("age") or {}  # filled in only when logged in, like the serial number
-    years = age.get("years")
+    years = years_old(age, moment)
     details = {
         "identification": ident, "airline": flight.get("airline") or (
             None if flight.get("owner") else airline_from_callsign(ident.get("callsign"))), "owner": flight.get("owner"),

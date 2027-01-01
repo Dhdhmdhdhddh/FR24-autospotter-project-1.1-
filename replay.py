@@ -6,6 +6,7 @@
 """
 import argparse
 import asyncio
+import functools
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -175,12 +176,29 @@ def airports_at(airports, moment):
     return fixed
 
 
+async def _fetch_airlines():
+    from fr24 import FR24
+    from fr24.static import fetch_airlines
+    async with FR24() as fr24:
+        return (await fetch_airlines(fr24.http.client))["rows"]
+
+
+@functools.cache
 def airline_from_callsign(callsign):
     """'DLH419' -> Lufthansa. Older recordings leave the airline out."""
     from monitor import get_airline_name
     match = re.match(r"([A-Z]{3})\d", callsign or "")
-    name = get_airline_name(match.group(1)) if match else None
-    return {"name": name} if name and name != match.group(1) else None
+    if not match:
+        return None
+    code = match.group(1)
+    name = get_airline_name(code)
+    if name == code:  # not in our own list: ask FR24's
+        try:
+            name = next((a["Name"] for a in asyncio.run(_fetch_airlines()) if a.get("ICAO") == code), None)
+        except Exception as e:
+            print(f"Airline list not available: {type(e).__name__}")
+            return None
+    return {"name": name} if name else None
 
 
 def card_inputs(flight, moment):

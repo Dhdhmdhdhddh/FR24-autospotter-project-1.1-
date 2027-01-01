@@ -54,7 +54,13 @@ function timeForm(name, { guess, takeoff, landing }) {
   if (guess) box.value = clock(guess);
   return answer({ type: 9, data: {
     custom_id: name, title: "Make a card",
-    components: [{ type: 18, label: "What time? (UTC)", description: hint, component: box }],
+    components: [
+      { type: 18, label: "What time? (UTC)", description: hint, component: box },
+      { type: 18, label: "Picture", component: { type: 3, custom_id: "view", options: [
+        { label: "Whole screen", value: "screen", default: true },
+        { label: "Just the card", value: "card" },
+      ] } },
+    ],
   } });
 }
 
@@ -86,6 +92,7 @@ async function wakeGitHub(interaction, { run, branch }, options, env) {
       command: run,
       flight_id: options.id ?? "",
       time: options.time ?? "",
+      ...(options.view === "card" && { view: "card" }), // just the card, without the map
       reply_to: `${interaction.application_id}/${interaction.token}`,
     },
   });
@@ -120,11 +127,11 @@ export default {
     if (interaction.type === 5) { // the form, filled in
       const ask = readAsk(interaction.data.custom_id);
       if (!ask) return whisper("I don't know that form.");
-      const box = (interaction.data.components ?? []).map((c) => c.component ?? c.components?.[0]).find((c) => c?.custom_id === "time");
-      const typed = (box?.value ?? "").trim();
+      const filled = (name) => (interaction.data.components ?? []).map((c) => c.component).find((c) => c?.custom_id === name);
+      const typed = (filled("time")?.value ?? "").trim();
       if (typed ? !isTime(typed) : ask.guess) return whisper("Write the time like `17:30`. It's in UTC.");
       const time = typed || "~" + new Date().toISOString().slice(0, 16).replace("T", " ");
-      ctx.waitUntil(wakeGitHub(interaction, { run: "cardmake", branch: ask.branch }, { id: ask.id, time }, env));
+      ctx.waitUntil(wakeGitHub(interaction, { run: "cardmake", branch: ask.branch }, { id: ask.id, time, view: filled("view")?.values?.[0] }, env));
       return answer({ type: 5 });
     }
     if (interaction.type !== 2 || !COMMANDS.has(interaction.data.name)) return whisper("I don't know that command.");

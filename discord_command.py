@@ -37,7 +37,7 @@ def reply(target, text, image=None, buttons=()):
         raise SystemExit(f"Discord refused the reply: {r.status_code}")
 
 
-def run(command, flight_id, when, say=print):
+def run(command, flight_id, when, say=print, view=None):
     """(text, image path or None, buttons) for one command."""
     if command == "findflight":  # here flight_id is a flight number, and when a date with maybe a time
         text, buttons = findflight.find(flight_id, when, say)
@@ -47,7 +47,7 @@ def run(command, flight_id, when, say=print):
         takeoff, landing = replay.flight_span(flight)
         button = ask_button(flight_id.lower(), (takeoff + landing) / 2 if landing else 0, takeoff, landing or 0)
         return f"{replay.info_text(flight)}\nID: `{flight_id.lower()}`", None, [button]
-    moment, _ = replay.make_card(flight, when, "card.png")
+    moment, _ = replay.make_card(flight, when, "card.png", only_card=view == "card")
     return f"`{flight_id.lower()}` at {replay.clock(moment, True)} UTC", "card.png", []
 
 
@@ -80,7 +80,7 @@ def main():
     print(f"::add-mask::{target.split('/')[-1]}")
     try:
         text, image, buttons = run(inputs["command"], inputs["flight_id"], inputs.get("time"),
-                                   lambda message: reply(target, message, buttons=[cancel_button()]))
+                                   lambda message: reply(target, message, buttons=[cancel_button()]), inputs.get("view"))
     except replay.UserError as e:
         text, image, buttons = str(e), None, []
     except Exception as e:

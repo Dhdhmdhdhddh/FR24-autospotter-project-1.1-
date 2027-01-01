@@ -2,11 +2,12 @@
 Started by .github/workflows/commands.yml, which worker/worker.js wakes up."""
 import json
 import os
+import time
 
 import requests
 
 import replay
-from discord_utils import button_rows, card_button
+from discord_utils import button_rows, card_button, send_discord
 
 
 def reply(target, text, image=None, buttons=()):
@@ -32,10 +33,30 @@ def run(command, flight_id, when):
     return f"`{flight_id.lower()}` at {replay.clock(moment, True)} UTC", "card.png", []
 
 
+def emergency_card(flight_id, note, when, top10):
+    """squawk.py asks for these. Posts the card in the emergency channel. top10 is like '3/4801', or empty."""
+    top10 = tuple(int(n) for n in top10.split("/")) if top10 else None
+    when = when or "~" + replay.clock(time.time(), True)  # ~ so it still works if it has just landed
+    for last_try in (False, True):
+        try:
+            moment, _ = replay.make_card(replay.fetch_flight(flight_id), when, "card.png", top10)
+            break
+        except Exception as e:
+            print(f"Card failed: {type(e).__name__}")
+            if last_try:
+                raise SystemExit(1)
+            time.sleep(20)
+    text = f"{note}\n`{flight_id}` at {replay.clock(moment, True)} UTC"
+    if not send_discord(os.environ.get("DISCORD_WEBHOOK_SQUAWK"), content=text, image="card.png"):
+        raise SystemExit("Could not post the card")
+
+
 def main():
     # read from the event file, so the reply address never shows up in the public logs
     with open(os.environ["GITHUB_EVENT_PATH"]) as f:
         inputs = json.load(f)["inputs"]
+    if inputs["command"] == "emergencycard":
+        return emergency_card(inputs["flight_id"], inputs["note"], inputs.get("time"), inputs.get("top10"))
     target = inputs["reply_to"]
     print(f"::add-mask::{target.split('/')[-1]}")
     try:

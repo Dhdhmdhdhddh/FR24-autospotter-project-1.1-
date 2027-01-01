@@ -35,6 +35,31 @@ function readButton(name) {
   return { job: { run: "cardmake", branch }, options: { id, time }, flags: who === "private" ? 64 : 0 };
 }
 
+const clock = (seconds) => new Date(seconds * 1000).toISOString().slice(11, 16);
+
+// Button name from ask_button in discord_utils.py. The form keeps the same name, so it comes back with the answer.
+function readAsk(name) {
+  const match = /^ask:(main|test):([0-9a-f]{6,9}):(\d{1,10}):(\d{1,10}):(\d{1,10})$/.exec(name ?? "");
+  if (!match) return null;
+  const [guess, takeoff, landing] = match.slice(3).map(Number); // 0 means not known, no guess means still flying
+  return { branch: match[1], id: match[2], guess, takeoff, landing };
+}
+
+// The form that asks which moment the card should show
+function timeForm(name, { guess, takeoff, landing }) {
+  const hint = takeoff && landing ? `It flew ${clock(takeoff)}–${clock(landing)} UTC.`
+    : guess ? "In UTC, like 17:30."
+    : `In UTC. It took off at ${clock(takeoff)}. Leave it empty for right now.`;
+  const box = { type: 4, custom_id: "time", style: 1, max_length: 16, required: Boolean(guess), placeholder: "17:30" };
+  if (guess) box.value = clock(guess);
+  return answer({ type: 9, data: {
+    custom_id: name, title: "Make a card",
+    components: [{ type: 18, label: "What time? (UTC)", description: hint, component: box }],
+  } });
+}
+
+const isTime = (text) => /^(\d{4}-\d\d-\d\d[ T])?([01]?\d|2[0-3]):[0-5]\d$/.test(text);
+
 const askGitHub = (path, env, body) => fetch(`https://api.github.com/repos/${REPO}/actions/${path}`, {
   method: "POST",
   headers: {
@@ -75,7 +100,7 @@ async function wakeGitHub(interaction, { run, branch }, options, env) {
 
 export default {
   async fetch(request, env, ctx) {
-    if (request.method !== "POST") return new Response(`FR24 autospotter is listening for ${COMMANDS.size} commands, card buttons and cancel buttons.`);
+    if (request.method !== "POST") return new Response(`FR24 autospotter is listening for ${COMMANDS.size} commands, card buttons, cancel buttons and forms.`);
     const body = await request.text();
     if (!(await isFromDiscord(request, body, env.DISCORD_PUBLIC_KEY ?? PUBLIC_KEY))) {
       return new Response("Not from Discord", { status: 401 });
@@ -85,10 +110,22 @@ export default {
     if (interaction.type === 3) {
       const running = /^cancel:(\d{6,15})$/.exec(interaction.data.custom_id ?? "");
       if (running) return cancel(running[1], env);
+      const ask = readAsk(interaction.data.custom_id);
+      if (ask) return timeForm(interaction.data.custom_id, ask);
       const button = readButton(interaction.data.custom_id);
       if (!button) return whisper("I don't know that button.");
       ctx.waitUntil(wakeGitHub(interaction, button.job, button.options, env));
       return answer({ type: 5, data: { flags: button.flags } }); // a new message, the alert stays as it is
+    }
+    if (interaction.type === 5) { // the form, filled in
+      const ask = readAsk(interaction.data.custom_id);
+      if (!ask) return whisper("I don't know that form.");
+      const box = (interaction.data.components ?? []).map((c) => c.component ?? c.components?.[0]).find((c) => c?.custom_id === "time");
+      const typed = (box?.value ?? "").trim();
+      if (typed ? !isTime(typed) : ask.guess) return whisper("Write the time like `17:30`. It's in UTC.");
+      const time = typed || "~" + new Date().toISOString().slice(0, 16).replace("T", " ");
+      ctx.waitUntil(wakeGitHub(interaction, { run: "cardmake", branch: ask.branch }, { id: ask.id, time }, env));
+      return answer({ type: 5 });
     }
     if (interaction.type !== 2 || !COMMANDS.has(interaction.data.name)) return whisper("I don't know that command.");
 

@@ -32,13 +32,28 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install fonts and flags
-        if: contains(fromJSON('["cardmake", "customcard", "emergencycard"]'), inputs.command)
+        if: contains(fromJSON('["cardmake", "customcard", "emergencycard", "flightvideo"]'), inputs.command)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-roboto fonts-liberation iso-flags-svg librsvg2-bin
       - name: Install libraries
         run: pip install -q requests FlightRadarAPI==1.7.1 Pillow "fr24[httpx]==0.4.2"
+      - name: Make a flight video
+        if: inputs.command == 'flightvideo'
+        env:
+          FR24_USERNAME: ${{ secrets.FR24_USERNAME }}
+          FR24_PASSWORD: ${{ secrets.FR24_PASSWORD }}
+          GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
+          FLIGHT_ID: ${{ inputs.flight_id }}
+        run: |
+          which ffmpeg || sudo apt-get install -y -qq ffmpeg
+          pip install -q numpy
+          python flight_video.py "$FLIGHT_ID" video.mp4
+      - uses: actions/upload-artifact@v4
+        if: inputs.command == 'flightvideo'
+        with: {name: video, path: video.mp4, retention-days: 2}
       - name: Run the command
+        if: inputs.command != 'flightvideo'
         env:
           FR24_USERNAME: ${{ secrets.FR24_USERNAME }}
           FR24_PASSWORD: ${{ secrets.FR24_PASSWORD }}

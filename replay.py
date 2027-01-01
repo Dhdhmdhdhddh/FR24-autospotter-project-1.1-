@@ -27,19 +27,25 @@ class UserError(Exception):
     """Something to tell the person asking, such as a time outside the flight."""
 
 
+async def log_in(fr24):
+    """Everything still works without, just with less: no serial number and age, and a shorter history."""
+    username, password = os.environ.get("FR24_USERNAME"), os.environ.get("FR24_PASSWORD")
+    for wait in LOGIN_WAITS if username and password else ():
+        await asyncio.sleep(wait)
+        try:
+            await fr24.login({"username": username, "password": password})
+            return
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", "")
+            print(f"FR24 login failed: {type(e).__name__} {code}")
+
+
 async def _fetch(flight_id, login):
     from fr24 import FR24
     from fr24.json import PlaybackParams, playback
-    username, password = os.environ.get("FR24_USERNAME"), os.environ.get("FR24_PASSWORD")
     async with FR24() as fr24:
-        for wait in LOGIN_WAITS if login and username and password else ():
-            await asyncio.sleep(wait)
-            try:
-                await fr24.login({"username": username, "password": password})
-                break
-            except Exception as e:  # still works without, just no serial number and age
-                code = getattr(getattr(e, "response", None), "status_code", "")
-                print(f"FR24 login failed: {type(e).__name__} {code}")
+        if login:
+            await log_in(fr24)
         http = fr24.http
         response = await playback(http.client, PlaybackParams(flight_id=flight_id), http.json_headers, http.auth)
         return response, http.grpc_headers

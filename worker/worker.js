@@ -8,8 +8,10 @@ const REPO = "Dhdhmdhdhddh/FR24-autospotter-project-1.1-";
 const COMMANDS = new Map([
   ["idcheck", { run: "idcheck", branch: "main" }],
   ["cardmake", { run: "cardmake", branch: "main" }],
+  ["findflight", { run: "findflight", branch: "main" }],
   ["testidcheck", { run: "idcheck", branch: "test" }],
   ["testcardmake", { run: "cardmake", branch: "test" }],
+  ["testfindflight", { run: "findflight", branch: "test" }],
 ]);
 
 const hexToBytes = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
@@ -78,13 +80,20 @@ export default {
     if (interaction.type !== 2 || !COMMANDS.has(interaction.data.name)) return whisper("I don't know that command.");
 
     const options = Object.fromEntries((interaction.data.options ?? []).map((o) => [o.name, String(o.value).trim()]));
+    const command = COMMANDS.get(interaction.data.name);
+    if (command.run === "findflight") { // the date and time travel together, GitHub checks them
+      if (options.time && !options.date) return whisper("Add the date too, like `08-25-2026`.");
+      const when = [options.date, options.time].filter(Boolean).join(" ");
+      ctx.waitUntil(wakeGitHub(interaction, command, { id: options.flight, time: when }, env));
+      return answer({ type: 5 });
+    }
     if (!/^[0-9a-f]{6,9}$/i.test(options.id ?? "")) {
       return whisper("That doesn't look like a flight ID. It should look like `4333002e`.");
     }
     if (options.time && !/^(\d{4}-\d\d-\d\d[ T])?\d{1,2}:\d\d$/.test(options.time)) {
       return whisper("Write the time like `07:30`, or `2026-12-31 07:30` with the date. It's in UTC.");
     }
-    ctx.waitUntil(wakeGitHub(interaction, COMMANDS.get(interaction.data.name), options, env));
+    ctx.waitUntil(wakeGitHub(interaction, command, options, env));
     return answer({ type: 5 }); // "thinking…" until GitHub fills in the answer
   },
 };

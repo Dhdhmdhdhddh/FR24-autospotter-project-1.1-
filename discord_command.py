@@ -9,7 +9,7 @@ import requests
 
 import findflight
 import replay
-from discord_utils import button_rows, card_button, send_discord
+from discord_utils import ask_button, button_rows, send_discord
 from working import cancel_button
 
 
@@ -45,8 +45,7 @@ def run(command, flight_id, when, say=print):
     flight = replay.fetch_flight(flight_id, login=command == "cardmake")
     if command == "idcheck":
         takeoff, landing = replay.flight_span(flight)
-        button = (card_button(flight_id.lower(), (takeoff + landing) / 2, "Make card (mid-flight)") if landing else
-                  card_button(flight_id.lower(), flight["track"][-1]["timestamp"]))
+        button = ask_button(flight_id.lower(), (takeoff + landing) / 2 if landing else 0, takeoff, landing or 0)
         return f"{replay.info_text(flight)}\nID: `{flight_id.lower()}`", None, [button]
     moment, _ = replay.make_card(flight, when, "card.png")
     return f"`{flight_id.lower()}` at {replay.clock(moment, True)} UTC", "card.png", []

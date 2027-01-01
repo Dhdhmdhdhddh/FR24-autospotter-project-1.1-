@@ -8,7 +8,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
-from discord_utils import card_button
+from discord_utils import ask_button
 from replay import UserError, clock, flight_span, info_text, log_in
 
 YEAR = 365 * 86400
@@ -219,7 +219,9 @@ def find_old(name, moment, say):
                         "It works best with the exact takeoff time in UTC.")
     flight_id, flight = found
     takeoff, landing = flight_span(flight)
-    button = card_button(flight_id, moment if takeoff < moment < landing else (takeoff + landing) / 2)
+    landing = landing or flight["track"][-1]["timestamp"]
+    guess = moment if takeoff < moment < landing else (takeoff + landing) / 2
+    button = ask_button(flight_id, guess, takeoff, landing)
     return f"{info_text(flight)}\nID: `{flight_id}`", [button]
 
 
@@ -262,7 +264,8 @@ def find(name, when, say=print):
     shown = flights[:MOST]
     buttons = []
     for number, f in enumerate(shown, 1):
-        best = exact or (now if f["live"] else (f["takeoff"] + f["landing"]) / 2)
-        buttons.append(card_button(f["id"], best, number if len(shown) > 1 else "Make card"))
+        guess = exact or (0 if f["live"] else (f["takeoff"] + f["landing"]) / 2)
+        hint = (0, 0) if f.get("seen") else (f["takeoff"], 0 if f["live"] else f["landing"])
+        buttons.append(ask_button(f["id"], guess, *hint, label=number if len(shown) > 1 else "Make card"))
     more = f"\n…and {len(flights) - MOST} more. Add a date to narrow it down." if len(flights) > MOST else ""
     return note + "\n".join(line(n, f) for n, f in enumerate(shown, 1)) + more, buttons

@@ -726,7 +726,10 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
         city = ((a.get("position") or {}).get("region") or {}).get("city") or "Not available"
         tz = a.get("timezone") or {}
         color = "#999999" if diverted_to and key == "destination" else DARK  # it isn't going there anymore
-        text(cx, 474, iata, 74, color, anchor="ma", max_width=270 if len(iata) < 4 else 205)
+        size = 74
+        while len(iata) > 3 and g.textlength(iata, font(size)) > 205 and size > 8:  # made-up codes can be long
+            size -= 1
+        text(cx, 474 + (74 - size) * 0.6, iata, size, color, anchor="ma")
         text(cx, 555, city.upper(), 23, color, anchor="ma", max_width=270)
         leg_time = (times.get("real") or {}).get("departure") if key == "origin" else \
             (times.get("estimated") or {}).get("arrival")

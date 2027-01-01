@@ -32,5 +32,6 @@ jobs:
         env:
           FR24_USERNAME: ${{ secrets.FR24_USERNAME }}
           FR24_PASSWORD: ${{ secrets.FR24_PASSWORD }}
+          GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
         run: python discord_command.py

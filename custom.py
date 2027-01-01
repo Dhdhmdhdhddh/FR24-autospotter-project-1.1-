@@ -81,8 +81,9 @@ def number(options, name, what):
 
 
 def pair_of_times(text, what):
-    """'11:05 13:10' -> two times of day in seconds. The second one may be missing."""
-    times = re.findall(r"(?<!\d)(\d{1,2}):(\d\d)(?!\d)", text or "")
+    """'11:05 13:10' or '11:05 AM 1:10 PM' -> two times of day in seconds. The second one may be missing."""
+    times = [(int(h) % 12 + 12 * (half.lower() == "p") if half else h, m) for h, m, half in
+             re.findall(r"(?<!\d)(\d{1,2}):(\d\d)(?!\d)(?:\s*([ap])\.?m\b)?", text or "", re.I)]
     if text and not (1 <= len(times) <= 2 and all(int(h) < 24 and int(m) < 60 for h, m in times)):
         raise UserError(f"Write {what} like 11:05 13:10, departure first. It's in UTC.")
     seconds = [int(h) * 3600 + int(m) * 60 for h, m in times]
@@ -185,8 +186,6 @@ def prepare(flight_id, when, options):
     battery = number(o, "battery", "The battery")
     squawk, place = o.get("squawk"), read_position(o.get("position"))
     planned, real = pair_of_times(o.get("scheduled"), "the scheduled times"), pair_of_times(o.get("actual"), "the actual times")
-    if planned[0] is not None and planned[1] is None:
-        raise UserError("The scheduled times need both: departure and arrival, like 11:05 13:10.")
     top10 = read_viewers(o.get("viewers"))
 
     base = replay.fetch_flight(flight_id) if flight_id else None
@@ -286,7 +285,12 @@ def prepare(flight_id, when, options):
         status["generic"] = {"status": {**(generic.get("status") or {}), "type": "arrival"}, "eventTime": {"utc": arrival}}
     if planned[0] is not None:
         leaves = nearest(planned[0], table.get("departure") or moment)
-        table["scheduled"] = {"departure": leaves, "arrival": next_after(planned[1], leaves)}
+        if planned[1] is not None:
+            lands = next_after(planned[1], leaves)
+        else:  # only the departure was given: as long as the flight really takes
+            took_off, landed = table.get("departure"), table.get("arrival") or replay.landing_or_eta(flight)
+            lands = leaves + (round((landed - took_off) / 300) * 300 if took_off and landed and landed > took_off else 7200)
+        table["scheduled"] = {"departure": leaves, "arrival": lands}
     elif not base and o.get("flight_number") and arrival:  # airline flights always have these
         table["scheduled"] = {"departure": table["departure"] // 300 * 300 - 300, "arrival": arrival // 300 * 300 + 300}
     due = (table.get("scheduled") or {}).get("arrival")

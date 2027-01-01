@@ -1,8 +1,7 @@
 name: FR24 Daily Summary
 
+# Only by hand now: the daily report in the private fr24-data repository took over.
 on:
-  schedule:
-    - cron: "0 0 * * *"   # midnight UTC every day
   workflow_dispatch:
     inputs:
       date:

@@ -10,7 +10,9 @@ const COMMANDS = new Map([
   ["cardmake", { run: "cardmake", branch: "main" }],
   ["findflight", { run: "findflight", branch: "main" }],
   ["testidcheck", { run: "idcheck", branch: "test" }],
+  ["customcardmake", { run: "customcard", branch: "main" }],
   ["testcardmake", { run: "cardmake", branch: "test" }],
+  ["testcustomcardmake", { run: "customcard", branch: "test" }],
   ["testfindflight", { run: "findflight", branch: "test" }],
 ]);
 
@@ -94,6 +96,7 @@ async function wakeGitHub(interaction, { run, branch }, options, env) {
       time: options.time ?? "",
       ...(options.view === "card" && { view: "card" }), // just the card, without the map
       ...(options.photo && { photo: options.photo, credit: options.copyright ?? "" }), // your own plane photo
+      ...(options.boxes && { boxes: options.boxes }), // everything else for a custom card
       reply_to: `${interaction.application_id}/${interaction.token}`,
     },
   });
@@ -145,7 +148,8 @@ export default {
       ctx.waitUntil(wakeGitHub(interaction, command, { id: options.flight, time: when }, env));
       return answer({ type: 5 });
     }
-    if (!/^[0-9a-f]{6,9}$/i.test(options.id ?? "")) {
+    const custom = command.run === "customcard";
+    if (!(custom && !options.id) && !/^[0-9a-f]{6,9}$/i.test(options.id ?? "")) { // a custom card can do without
       return whisper("That doesn't look like a flight ID. It should look like `4333002e`.");
     }
     if (options.time && !/^(\d{4}-\d\d-\d\d[ T])?\d{1,2}:\d\d$/.test(options.time)) {
@@ -156,6 +160,10 @@ export default {
       if (!/^image\/(jpeg|png|webp)/.test(file?.content_type ?? "")) return whisper("The photo has to be a JPG, PNG or WEBP picture.");
       options.photo = file.url;
     } else if (options.copyright) return whisper("The copyright is for your own photo, so add a photo too.");
+    if (custom) { // the rest travels together, custom.py checks it
+      const { id, time, view, photo, copyright, ...boxes } = options;
+      options.boxes = JSON.stringify(boxes);
+    }
     ctx.waitUntil(wakeGitHub(interaction, command, options, env));
     return answer({ type: 5 }); // "thinking…" until GitHub fills in the answer
   },

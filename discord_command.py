@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 import requests
 from PIL import Image, ImageOps
 
+import custom
 import findflight
 import replay
 from discord_utils import ask_button, button_rows, send_discord
@@ -68,12 +69,17 @@ def uploaded_photo(address, photographer):
     return (without_strip(picture), photographer) if photographer else (picture, None)  # keep a name that's in the picture
 
 
-def run(command, flight_id, when, say=print, view=None, photo=None, credit=None):
+def run(command, flight_id, when, say=print, view=None, photo=None, credit=None, boxes=None):
     """(text, image path or None, buttons) for one command."""
     if command == "findflight":  # here flight_id is a flight number, and when a date with maybe a time
         text, buttons = findflight.find(flight_id, when, say)
         return text, None, buttons
     own_photo = uploaded_photo(photo, credit)
+    if command == "customcard":  # everything that can be made up comes in boxes
+        flight, moment, top10, battery = custom.prepare(flight_id.lower(), when, boxes or {})
+        replay.make_card(flight, moment, "card.png", top10, view == "card", own_photo, (boxes or {}).get("look"), battery)
+        based = f", based on `{flight_id.lower()}`" if flight_id else ""
+        return f"Custom card{based}, {replay.clock(moment, True)} UTC", "card.png", []
     flight = replay.fetch_flight(flight_id, login=command == "cardmake")
     if command == "idcheck":
         takeoff, landing = replay.flight_span(flight)
@@ -113,7 +119,7 @@ def main():
     try:
         text, image, buttons = run(inputs["command"], inputs["flight_id"], inputs.get("time"),
                                    lambda message: reply(target, message, buttons=[cancel_button()]), inputs.get("view"),
-                                   inputs.get("photo"), inputs.get("credit"))
+                                   inputs.get("photo"), inputs.get("credit"), json.loads(inputs.get("boxes") or "{}"))
     except replay.UserError as e:
         text, image, buttons = str(e), None, []
     except Exception as e:

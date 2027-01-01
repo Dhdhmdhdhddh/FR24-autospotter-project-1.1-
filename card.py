@@ -550,10 +550,12 @@ def tablet_notifications(moment, catalog):
     return icons[:3], len(icons) > 3
 
 
-def add_tablet_bars(screen, moment):
+def add_tablet_bars(screen, moment, level=None):
     """The tablet's status bar, the app's bottom toolbar and the tablet's navigation bar."""
     local = datetime.fromtimestamp(moment, ZoneInfo(TABLET_TZ))
     battery, charging = tablet_battery(moment)  # made up, but always the same for the same moment
+    if level is not None:
+        battery, charging = level, False
     icons = Image.open(TABLET_ICONS).convert("RGBA")
     g = ImageDraw.Draw(screen)
     light = "#f0f0f0"
@@ -622,7 +624,7 @@ def add_tablet_bars(screen, moment):
 
 
 def render_card(flight, details, photo=None, credit=None, top10=None, moment=None, map_picture=None,
-                only_card=False):
+                only_card=False, battery=None):
     """The whole tablet screen, or with only_card just the panel without the map and the tablet's bars."""
     im = Image.new("RGB", (W, H), GREY)
     g = ImageDraw.Draw(im)
@@ -775,4 +777,4 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
         out = add_top10_strip(out, *top10, start=header_h)
     if only_card:
         return out.crop((0, 38, W, out.height - 17))  # the status bar's space at the top isn't needed
-    return add_tablet_bars(add_map_area(out, map_picture), moment or time.time())
+    return add_tablet_bars(add_map_area(out, map_picture), moment or time.time(), battery)

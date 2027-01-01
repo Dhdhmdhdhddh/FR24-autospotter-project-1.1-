@@ -7,9 +7,10 @@ import io
 import glob
 import logging
 import random
+import re
 import subprocess
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -23,8 +24,10 @@ MAP_W = 1419  # map area right of the panel; 581 + 1419 = 2000, same as the app
 FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
 LOGO = Path(__file__).with_name("fr24_wordmark.png")  # header wordmark
 SCREEN_H, TOOLBAR_Y, NAV_Y = 1250, 1083, 1170  # whole tablet screen, app toolbar, navigation bar
+MILITARY = re.compile(r"\b(Air Force|Navy|Army|Marines?|Marine Corps|Coast Guard|Military|Luftwaffe)\b", re.I)
 TABLET_TZ = "America/Chicago"  # the clock on the tablet: UTC-6, or UTC-5 in summer
 TABLET_ICONS = Path(__file__).with_name("tablet_icons.png")  # status and toolbar icons
+NO_PHOTO = Path(__file__).with_name("no_photo.png")  # the app's "Aircraft photo not available" panel
 NOTIFICATION_ICONS = Path(__file__).with_name("notification_icons")  # the catalog: drop in a 33x28 PNG to add one
 MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
@@ -174,6 +177,12 @@ def country_from_reg(reg, country_id=None):
     return "-", None
 
 
+def tablet_zone(ts):
+    """The app shows every airport's times in the tablet's own time zone."""
+    local = datetime.fromtimestamp(ts, ZoneInfo(TABLET_TZ))
+    return {"offset": int(local.utcoffset().total_seconds()), "abbr": local.strftime("%Z")}
+
+
 def timezone_label(tz):
     """'CET (UTC+01:00)' like the app, or 'UTC' when the airport is unknown."""
     offset = tz.get("offset")
@@ -305,50 +314,24 @@ def add_top10_strip(card, rank, viewers):
     g.text((16 + g.textlength(f"#{rank} ", bold), mid), "Worldwide", font=plain, fill=gold, anchor="lm")
 
     g.rounded_rectangle([512, 154, 565, 177], 4, fill=gold)
-    g.text((538, mid), "LIVE", font=font(18, True), fill="#444850", anchor="mm")
-    # people icon
-    for cx, r, base in ((474, 4, 174), (494, 4, 174), (484, 5, 176)):
-        g.ellipse([cx - r, base - 19, cx + r, base - 19 + 2 * r], fill=gold)
-        g.pieslice([cx - r - 3, base - 8, cx + r + 3, base + 4], 180, 360, fill=gold)
+    g.text((538, mid), "LIVE", font=font(18, medium=True), fill="#5c4814", anchor="mm")
+    # people icon, drawn large then shrunk for smooth edges
+    k = 8
+    people = Image.new("L", (32 * k, 20 * k))
+    p = ImageDraw.Draw(people)
+    for cx, head, r, half, top, bottom in ((6.7, 5.1, 2.9, 5.8, 8.7, 16.5), (25.5, 5.1, 2.9, 5.8, 8.7, 16.5),
+                                           (16.2, 4.5, 3.5, 6.4, 8.7, 19)):
+        if cx == 16.2:  # a thin gap around the one in front
+            p.rounded_rectangle([(cx - half - 1.1) * k, (top - 1) * k, (cx + half + 1.1) * k, 20 * k], 5 * k, fill=0)
+        p.ellipse([(cx - r) * k, (head - r) * k, (cx + r) * k, (head + r) * k], fill=255)
+        p.rounded_rectangle([(cx - half) * k, top * k, (cx + half) * k, bottom * k], 4 * k, fill=255)
+        p.rectangle([(cx - half) * k, (bottom - 4) * k, (cx + half) * k, bottom * k], fill=255)
+    out.paste(gold, (468, 156), people.resize((32, 20), Image.LANCZOS))
 
     count = f"{viewers:,}"
     g.text((456, mid), count, font=bold, fill=gold, anchor="rm")
     g.text((456 - g.textlength(count, bold), mid), "Tracked by ", font=plain, fill=gold, anchor="rm")
     return out
-
-
-def no_photo_panel(height=342):
-    """The 'Aircraft photo not available' panel: a drawn sky, icon and text."""
-    stops = [(0.0, (70, 122, 176)), (0.35, (158, 184, 206)), (0.55, (84, 118, 156)), (1.0, (56, 88, 128))]
-    column = []
-    for y in range(height):
-        t = y / (height - 1)
-        for (a, ca), (b, cb) in zip(stops, stops[1:]):
-            if a <= t <= b:
-                k = (t - a) / (b - a)
-                column.append(tuple(round(ca[i] + (cb[i] - ca[i]) * k) for i in range(3)))
-                break
-    panel = Image.new("RGB", (1, height))
-    panel.putdata(column)
-    panel = panel.resize((W, height))
-    g = ImageDraw.Draw(panel)
-    # two stacked frames, a plane and a crossed circle
-    g.line([(234, 133), (227, 133), (227, 54), (334, 54), (334, 62)], fill=WHITE, width=3)
-    g.rectangle([238, 66, 346, 143], outline=WHITE, width=3)
-    icon = plane_icon(54, outline=WHITE).rotate(25, resample=Image.BICUBIC)
-    panel.paste(icon, (265, 77), icon)
-    g.ellipse([317, 112, 355, 150], fill=(130, 160, 188), outline=WHITE, width=3)
-    g.line([(328, 123), (344, 139)], fill=WHITE, width=3)
-    g.line([(344, 123), (328, 139)], fill=WHITE, width=3)
-
-    g.text((W // 2, 188), "Aircraft photo not available", font=font(26, True), fill=WHITE, anchor="mm")
-    body = font(23)
-    g.text((W // 2, 239), "If you have a photo and want it to appear on", font=body, fill=WHITE, anchor="mm")
-    lead, link = "Flightradar24, upload it to ", "jetphotos.com"
-    x = (W - g.textlength(lead + link, body)) / 2
-    g.text((x, 275), lead, font=body, fill=WHITE, anchor="lm")
-    g.text((x + g.textlength(lead, body), 275), link, font=body, fill="#7cc4ff", anchor="lm")
-    return panel
 
 
 def recent_flights_bar(reg):
@@ -368,7 +351,7 @@ def recent_flights_bar(reg):
 
 def assemble(card, flight, has_photo):
     """Stack header, photo area, details, 'Recent flights' bar and altitude."""
-    photo_part = card.crop((0, 140, W, 467)) if has_photo else no_photo_panel()
+    photo_part = card.crop((0, 140, W, 467)) if has_photo else Image.open(NO_PHOTO).convert("RGB")
     parts = [card.crop((0, 0, W, 140)), photo_part, card.crop((0, 467, W, 930)),
              recent_flights_bar(flight.registration or "N/A"), card.crop((0, 930, W, H))]
     out = Image.new("RGB", (W, sum(p.height for p in parts)), GREY)
@@ -549,19 +532,19 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
 
     x = 93 if title else 100
     if title:
-        text(x, 74, title, 36, "#f5b81c", True, "lm")
-        x += g.textlength(title, font(36, True)) + 9
+        text(x, 74, title, 34.5, "#f5b81c", True, "lm")
+        x += g.textlength(title, font(34.5, True)) + 9
         if number and number != title:
             x = badge(x, number, "#a9a9a9")
     badge(x, code, "#0b639c")
-    text(93, 110, operator, 24, WHITE, anchor="lm", max_width=335)
+    text(93, 110, operator, 23.3, WHITE, anchor="lm", max_width=335)
     logo = Image.open(LOGO).convert("RGBA")
     logo = logo.resize((114, round(114 * logo.height / logo.width)), Image.LANCZOS)
     paste(logo, 446, 98)
-    # star (decoration only, the app hides it when there is no callsign)
+    # star (decoration only, the app hides it for the military and when there is no callsign)
     star = [(545, 55), (550, 65), (562, 66), (553, 74), (556, 86), (545, 80), (534, 86), (537, 74),
             (528, 66), (540, 65)]
-    if title:
+    if title and not MILITARY.search(operator or ""):
         g.line(star + star[:2], fill=YELLOW, width=3, joint="curve")
 
     # photo: fill the box, centre-cropped
@@ -595,20 +578,18 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
         text(cx, 555, city.upper(), 23, anchor="ma", max_width=270)
         leg_time = (times.get("real") or {}).get("departure") if key == "origin" else \
             (times.get("estimated") or {}).get("arrival")
-        if tz.get("offset") is not None or leg_time:  # unknown airport: its time is shown in UTC
-            text(cx, 587, timezone_label(tz), 18, "#999999", anchor="ma", medium=True)
+        if tz.get("offset") is not None or leg_time:
+            text(cx, 587, timezone_label(tablet_zone(leg_time or moment or time.time())), 18, "#999999", anchor="ma", medium=True)
     g.line([290, 467, 290, 620], fill=WHITE, width=4)
     g.ellipse([254, 481, 326, 553], fill=WHITE)
     paste(plane_icon(52, fill=YELLOW), 264, 491)
 
     # times
-    def clock(kind, leg, place):
+    def clock(kind, leg):
         ts = (times.get(kind) or {}).get(leg)
         if not ts:
             return "-"
-        offset = ((airport.get(place) or {}).get("timezone") or {}).get("offset") or 0
-        local = datetime.fromtimestamp(ts, timezone(timedelta(seconds=offset)))
-        return local.strftime("%I:%M %p").lstrip("0")
+        return datetime.fromtimestamp(ts, ZoneInfo(TABLET_TZ)).strftime("%I:%M %p")
 
     def show_time(right, value):
         clock_part, _, half = value.partition(" ")
@@ -621,9 +602,9 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
     for line in ([0, 621, W, 621], [290, 621, 290, 680], [0, 680, W, 680]):
         g.line(line, fill=WHITE, width=4)
     text(13, 638, "ACTUAL", 22, LABEL, medium=True)
-    show_time(276, clock("real", "departure", "origin"))
+    show_time(276, clock("real", "departure"))
     text(305, 638, "ESTIMATED", 22, LABEL, medium=True)
-    show_time(566, clock("estimated", "arrival", "destination"))
+    show_time(566, clock("estimated", "arrival"))
 
     # aircraft block
     g.rectangle([0, 683, 89, H], fill="#dcdcdc")

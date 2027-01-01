@@ -27,9 +27,9 @@ UPRIGHT = {"BALL", "SLEI"}  # these don't turn with their heading
 ORANGE, YELLOW = (250, 91, 15), (247, 205, 35)  # the chosen plane, the others
 PIN_BLUE = (48, 127, 186)
 
-# height in feet -> hue, measured from the app at 9,275 ft and 24,000 ft, filled in between
+# height in feet -> hue, measured from the app at 9,275, 24,000 and 29,000 ft, filled in between
 HUES = [(0, 55), (1000, 62), (3300, 100), (6500, 150), (9275, 168), (13000, 186), (16500, 205), (20000, 222),
-        (24000, 233), (28000, 250), (33000, 285), (36000, 310), (39500, 330), (43000, 360)]
+        (24000, 231), (29000, 247), (33000, 285), (36000, 310), (39500, 330), (43000, 360)]
 GLIDE_LIMIT = 10 * 60  # seconds the plane keeps gliding on after its last signal, like in the app
 
 
@@ -38,7 +38,7 @@ def height_color(feet):
     for (low, hue_low), (high, hue_high) in zip(HUES, HUES[1:]):
         if feet <= high:
             hue = hue_low + (hue_high - hue_low) * (feet - low) / (high - low)
-            return tuple(round(c * 255) for c in colorsys.hsv_to_rgb(hue / 360 % 1, 0.96, 0.98))
+            return tuple(round(c * 255) for c in colorsys.hsv_to_rgb(hue / 360 % 1, 0.97, 0.95))
 
 
 def to_world(lat, lon):
@@ -61,7 +61,8 @@ def position_at(track, moment):
     if after and (after["timestamp"] - before["timestamp"] <= 60 or silent > GLIDE_LIMIT):
         part = silent / (after["timestamp"] - before["timestamp"])
         east = (after["longitude"] - lon + 180) % 360 - 180  # the short way, also across the date line
-        return lat + (after["latitude"] - lat) * part, lon + east * part, heading, feet
+        turn = ((after.get("heading") or 0) - heading + 180) % 360 - 180
+        return lat + (after["latitude"] - lat) * part, lon + east * part, (heading + turn * part) % 360, feet
     if after and feet > 0:  # signal lost for a while: carry on straight ahead
         # single speeds jump around when the signal is poor, so use the average of the last few
         recent = [p["speed"]["kts"] or 0 for p in track if p["timestamp"] <= moment][-5:]

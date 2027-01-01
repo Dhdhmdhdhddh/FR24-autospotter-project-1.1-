@@ -1,9 +1,11 @@
 """The card like the app looked until March 2017: blue, in a frame on the right. Copied from FR24's own 2014 tablet screenshot."""
+import io
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import requests
 from PIL import Image, ImageDraw, ImageFilter
 
 import flight_map
@@ -14,7 +16,15 @@ SIZE = (2560, 1600)  # drawn at the size of the real screenshot
 MAP_TOP, MAP_BOTTOM = 112, 1504
 RED, YELLOW = (240, 84, 24), (255, 218, 33)  # the chosen plane, the others
 MIDDLE = 2169  # of the card
-GREY = (239, 239, 237)
+UNTIL = datetime(2017, 4, 1, tzinfo=timezone.utc).timestamp()  # flights from before this get the blue card
+PLANE = (1304, 640)  # where the app keeps the plane on the map
+CLOSEST, FARTHEST = 9.3, 6.5  # zoom; the closest one is from the real screenshot
+PINNED = 2000  # how busy an airport has to be for a pin, in FR24's list; matches a 2014 playback around MH370
+# flights where we know what FR24 really showed: (photo, photographer, site), and whether to draw the line ahead
+KNOWN = {"2d81a27": (("https://cdn.jetphotos.com/full/3/33625_1378597741.jpg", "Michael CYK", "Planespotters"), False)}  # MH370
+LOOK = {"mapType": "terrain", "layerTypes": ["layerRoadmap"], "styles": [  # Google's colours of back then
+    {"featureType": "water", "elementType": "geometry", "stylers": [{"color": "#b3d1ff"}]},
+    {"featureType": "landscape", "elementType": "geometry", "stylers": [{"color": "#eeebdf"}]}]}
 ZONES = {"Asia/Kuala_Lumpur": "MYT", "Asia/Singapore": "SGT", "Asia/Dubai": "GST"}  # newer lists only say "+08"
 
 
@@ -33,7 +43,7 @@ def clock(ts, zone):
 def zone_name(airport, ts):
     zone = (airport.get("timezone") or {}).get("name") or "UTC"
     short = ZONES.get(zone) or datetime.fromtimestamp(ts, ZoneInfo(zone)).strftime("%Z")
-    return zone, short
+    return zone, short if short.isalpha() else "UTC" + short.replace("+0", "+").replace("-0", "-")
 
 
 def shadow_text(picture, xy, text, face, anchor="ls", fill="white"):
@@ -55,6 +65,39 @@ def pick_photo(images, moment):
         found = re.search(r"_(\d{9,10})(?:_tb)?\.jpg", image.get("src") or "")
         return int(found[1]) if found else moment + 1
     return max((i for i in images if uploaded(i) <= moment), key=uploaded, default=images[0] if images else None)
+
+
+def fetch_photo(images, moment):
+    """(photo, photographer), or (None, None)."""
+    image = pick_photo(images, moment)
+    if not image:
+        return None, None
+    try:
+        r = requests.get(image["src"], timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+        r.raise_for_status()
+        photo = Image.open(io.BytesIO(r.content)).convert("RGB")
+    except Exception as e:
+        print(f"Photo download failed: {type(e).__name__}")
+        return None, None
+    # without JetPhotos' own strip at the bottom, because the card draws one itself
+    return photo.crop((0, 0, photo.width, round(photo.height * 0.945))), image.get("copyright") or "Unknown photographer"
+
+
+def pick_zoom(here, airports):
+    """As close as the app, or further out until the departure or arrival airport is on the screen."""
+    x, y = flight_map.to_world(*here)
+    for step in range(round((CLOSEST - FARTHEST) * 10) + 1):
+        zoom = CLOSEST - step / 10
+        k = 2 ** (zoom - flight_map.ZOOM)
+        for airport in airports:
+            place = airport.get("position") or {}
+            if place.get("latitude") is None:
+                continue
+            ax, ay = flight_map.to_world(place["latitude"], place["longitude"])
+            dx = (ax - x + flight_map.WORLD / 2) % flight_map.WORLD - flight_map.WORLD / 2
+            if 40 < PLANE[0] + dx * k < 1750 and 90 < PLANE[1] + (ay - y) * k < 1290:
+                return zoom
+    return 8
 
 
 def draw_photo(out, photo, credit, site):
@@ -201,7 +244,8 @@ def draw_map(street_map, zoom, track, moment, details, spot, type_code, traffic=
 
     def place(la, lo):
         x, y = flight_map.to_world(la, lo)
-        return mx + (x - home[0]) * k, my + (y - home[1]) * k
+        x = (x - home[0] + flight_map.WORLD / 2) % flight_map.WORLD - flight_map.WORLD / 2  # the short way round
+        return mx + x * k, my + (y - home[1]) * k
     here = place(lat, lon)
     big = Image.new("RGBA", (picture.width * 2, picture.height * 2), (0, 0, 0, 0))
     g = ImageDraw.Draw(big)
@@ -236,10 +280,11 @@ def render(flight, details, photo, credit, moment, track, street_map, zoom, spot
     out = Image.new("RGB", SIZE, "black")
     picture, shown = draw_map(street_map, zoom, track, moment, details, spot, flight.aircraft_code, traffic, airports, ahead)
     out.paste(picture, (0, MAP_TOP))
-    logo = Image.open(Path(__file__).with_name("google_logo.png"))
-    logo = logo.resize((round(logo.width * 1.28), round(logo.height * 1.28)), Image.LANCZOS)
-    out.paste(logo, (14, 1448), logo)
-    ImageDraw.Draw(out).text((2549, 1497), map_credit, font=font(23), fill="black", anchor="rs")
+    if map_credit:
+        logo = Image.open(Path(__file__).with_name("google_logo.png"))
+        logo = logo.resize((round(logo.width * 1.28), round(logo.height * 1.28)), Image.LANCZOS)
+        out.paste(logo, (14, 1448), logo)
+        ImageDraw.Draw(out).text((2549, 1497), map_credit, font=font(23), fill="black", anchor="rs")
     if tracked:
         ImageDraw.Draw(out).text((1280, 1470), f"{shown} / {tracked:,}", font=font(31), fill=(50, 50, 50), anchor="ms")
     frame = Image.open(PIECES / "blue_template.png")
@@ -249,3 +294,32 @@ def render(flight, details, photo, credit, moment, track, street_map, zoom, spot
     draw_route(out, details, moment)
     draw_table(out, flight, details, climb, radar)
     return out.resize((2000, 1250), Image.LANCZOS)
+
+
+def make(position, details, point, track, moment, surroundings, only_card=False):
+    """The finished card. surroundings: asks FR24 for (nearby planes, airports) inside (south, north, west, east)."""
+    position.number = ((details["identification"].get("number") or {}).get("default")) or ""
+    position.ground_speed, position.squawk = (point.get("speed") or {}).get("kts") or 0, point.get("squawk")
+    lat, lon = flight_map.position_at(track, moment)[:2]
+    zoom = pick_zoom((lat, lon), [details["airport"].get(k) or {} for k in ("origin", "destination")])
+    size = (SIZE[0], MAP_BOTTOM - MAP_TOP)
+    street_map, traffic, airports = None, (), ()
+    if not only_card:
+        k = 2 ** (zoom - flight_map.ZOOM)
+        x, y = flight_map.to_world(lat, lon)
+        north, west = flight_map.to_lat_lon(x - (PLANE[0] + 60) / k, y - (PLANE[1] + 60) / k)
+        south, east = flight_map.to_lat_lon(x + (size[0] - PLANE[0] + 60) / k, y + (size[1] - PLANE[1] + 60) / k)
+        traffic, airports = surroundings((south, north, west, east))
+        traffic = [p for p in traffic if p["id"] != position.id]
+        busy = PINNED * max(1, 6 ** (7.9 - zoom))  # fewer pins when more of the world is on the screen
+        airports = [a for a in airports if (a.get("size") or 0) >= busy]
+        street_map = flight_map.google_map(lat, lon, size, PLANE, zoom, **LOOK)
+    picture, map_credit = street_map or (Image.new("RGB", size, "#e5e3df"), "")
+    images, site, ahead = (details["aircraft"]["images"] or {}).get("large") or [], "JetPhotos", True
+    if position.id in KNOWN:
+        (src, photographer, site), ahead = KNOWN[position.id]
+        images = [{"src": src, "copyright": photographer}]
+    photo, credit = fetch_photo(images, moment)
+    screen = render(position, details, photo, credit, moment, track, picture, zoom, ((lat, lon), PLANE), map_credit,
+                    climb=(point.get("verticalSpeed") or {}).get("fpm"), traffic=traffic, airports=airports, site=site, ahead=ahead)
+    return screen.crop((1401, 93, 1986, 1141)) if only_card else screen

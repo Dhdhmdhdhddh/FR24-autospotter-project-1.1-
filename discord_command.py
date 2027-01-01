@@ -117,7 +117,7 @@ def main():
     target = inputs["reply_to"]
     print(f"::add-mask::{target.split('/')[-1]}")
     try:
-        text, image, buttons = run(inputs["command"], inputs["flight_id"], inputs.get("time"),
+        text, image, buttons = run(inputs["command"], inputs.get("flight_id") or "", inputs.get("time"),
                                    lambda message: reply(target, message, buttons=[cancel_button()]), inputs.get("view"),
                                    inputs.get("photo"), inputs.get("credit"), json.loads(inputs.get("boxes") or "{}"))
     except replay.UserError as e:

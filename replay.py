@@ -364,17 +364,18 @@ def info_text(flight):
     ])
 
 
-def make_card(flight, when, path, top10="look up", only_card=False):
+def make_card(flight, when, path, top10="look up", only_card=False, own_photo=None):
     """only_card: just the panel, without the map.
-    top10: (rank, viewers), None for no viewers bar, or "look up" to ask the top 10 channel."""
+    top10: (rank, viewers), None for no viewers bar, or "look up" to ask the top 10 channel.
+    own_photo: (picture, photographer or None) instead of FR24's."""
     moment = pick_moment(flight, when)
     position, details = card_inputs(flight, moment)
     if moment < blue_card.UNTIL:
         blue_card.make(position, details, point_at(flight["track"], moment), flight["track"], moment,
                        lambda edges: asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"])),
-                       only_card).save(path)
+                       only_card, own_photo).save(path)
         return moment, None
-    photo, credit = card.fetch_photo(details)
+    photo, credit = own_photo or card.fetch_photo(details)
     unnamed = not position.callsign
     if top10 == "look up":
         top10 = top10_at(position.id, moment, details["aircraft"]["model"].get("text") if unnamed else None,

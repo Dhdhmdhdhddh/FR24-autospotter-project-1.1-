@@ -704,7 +704,7 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
             paste(fade_strip(290, 47, 62), 0, top + box_h - 47)
             text(13, top + box_h - 24, f"© {credit}", 18, WHITE, anchor="lm", max_width=W - 30)
 
-        add_photo_dots(im, photo_dots(details))
+        add_photo_dots(im, photo_dots(details) or 2)  # your own photo on a plane without any: that one + the upload page
 
     # "open photo" button, bottom right of the photo (decoration only)
     bx, by = 532, top + box_h - 49

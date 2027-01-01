@@ -165,14 +165,16 @@ def made_up_moment(text):
 
 
 def read_viewers(text):
-    """'1 6771' or '#1, 6,771' -> (rank, viewers). 'none' -> None, empty -> 'look up'."""
+    """'1 6771' or '#1, 6,771' -> (rank, viewers). Only the viewers: rank 1. 'none' -> None, empty -> 'look up'."""
     if not text:
         return "look up"
     if text.strip().lower() in ("none", "no", "-"):
         return None
+    if re.fullmatch(r"-?\d{1,15}|-?\d{1,3}(,\d{3})+", text.strip()):
+        return 1, int(text.replace(",", ""))
     match = re.fullmatch(r"\s*#?(-?\d{1,15})[\s,/]+(-?\d[\d,.]{0,20})\s*", text)
     if not match:
-        raise UserError("Write the viewers like 1 6771: the rank, then how many are watching.")
+        raise UserError("Write the viewers like 6771, or 2 6771 with the rank first.")
     return int(match.group(1)), int(re.sub(r"[,.]", "", match.group(2)))
 
 

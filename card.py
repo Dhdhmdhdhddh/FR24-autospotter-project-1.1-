@@ -1,0 +1,618 @@
+"""
+Flight card image maker (Pillow). Not wired into the alerts yet.
+To make one from a flight ID, see replay.py.
+"""
+
+import io
+import glob
+import logging
+import random
+import subprocess
+import time
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import requests
+from PIL import Image, ImageDraw, ImageFont
+
+log = logging.getLogger(__name__)
+
+W, H = 581, 1040
+MAP_W = 1419  # map area right of the panel; 581 + 1419 = 2000, same as the app
+FLAG_DIR = "/usr/share/iso-flags-svg/country-4x3"  # flat vector flags
+LOGO = Path(__file__).with_name("fr24_wordmark.png")  # header wordmark
+SCREEN_H, TOOLBAR_Y, NAV_Y = 1250, 1083, 1170  # whole tablet screen, app toolbar, navigation bar
+TABLET_TZ = "America/Chicago"  # the clock on the tablet: UTC-6, or UTC-5 in summer
+TABLET_ICONS = Path(__file__).with_name("tablet_icons.png")  # status and toolbar icons
+NOTIFICATION_ICONS = Path(__file__).with_name("notification_icons")  # the catalog: drop in a 33x28 PNG to add one
+MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map
+GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
+
+# registration prefix -> (country, ISO code). Longest matching prefix wins.
+PREFIXES = {
+    "AP-": ("Pakistan", "PK"), "A2-": ("Botswana", "BW"), "A3-": ("Tonga", "TO"), "A40-": ("Oman", "OM"),
+    "A4O-": ("Oman", "OM"), "A5-": ("Bhutan", "BT"), "A6-": ("UAE", "AE"), "A7-": ("Qatar", "QA"),
+    "A8-": ("Liberia", "LR"), "A9C-": ("Bahrain", "BH"), "B-": ("China", "CN"), "C-": ("Canada", "CA"),
+    "C2-": ("Nauru", "NR"), "C3-": ("Andorra", "AD"), "C5-": ("Gambia", "GM"), "C6-": ("Bahamas", "BS"),
+    "C9-": ("Mozambique", "MZ"), "CC-": ("Chile", "CL"), "CN-": ("Morocco", "MA"), "CP-": ("Bolivia", "BO"),
+    "CS-": ("Portugal", "PT"), "CR-": ("Portugal", "PT"), "CU-": ("Cuba", "CU"), "CX-": ("Uruguay", "UY"),
+    "D-": ("Germany", "DE"), "D2-": ("Angola", "AO"), "D4-": ("Cape Verde", "CV"), "D6-": ("Comoros", "KM"),
+    "DQ-": ("Fiji", "FJ"), "E3-": ("Eritrea", "ER"), "E5-": ("Cook Islands", "CK"), "E7-": ("Bosnia", "BA"),
+    "EC-": ("Spain", "ES"), "EI-": ("Ireland", "IE"), "EJ-": ("Ireland", "IE"), "EK": ("Armenia", "AM"),
+    "EP-": ("Iran", "IR"), "ER-": ("Moldova", "MD"), "ES-": ("Estonia", "EE"), "ET-": ("Ethiopia", "ET"),
+    "EW-": ("Belarus", "BY"), "EX-": ("Kyrgyzstan", "KG"), "EY-": ("Tajikistan", "TJ"),
+    "EZ-": ("Turkmenistan", "TM"), "F-": ("France", "FR"), "G-": ("United Kingdom", "GB"),
+    "H4-": ("Solomon Islands", "SB"), "HA-": ("Hungary", "HU"), "HB-": ("Switzerland", "CH"),
+    "HC-": ("Ecuador", "EC"), "HH-": ("Haiti", "HT"), "HI": ("Dominican Republic", "DO"),
+    "HK-": ("Colombia", "CO"), "HL": ("South Korea", "KR"), "HP-": ("Panama", "PA"),
+    "HR-": ("Honduras", "HN"), "HS-": ("Thailand", "TH"), "HZ-": ("Saudi Arabia", "SA"),
+    "I-": ("Italy", "IT"), "J2-": ("Djibouti", "DJ"), "J3-": ("Grenada", "GD"),
+    "J5-": ("Guinea-Bissau", "GW"), "J6-": ("St Lucia", "LC"), "J7-": ("Dominica", "DM"),
+    "J8-": ("St Vincent", "VC"), "JA": ("Japan", "JP"), "JU-": ("Mongolia", "MN"), "JY-": ("Jordan", "JO"),
+    "LN-": ("Norway", "NO"), "LQ-": ("Argentina", "AR"), "LV-": ("Argentina", "AR"),
+    "LX-": ("Luxembourg", "LU"), "LY-": ("Lithuania", "LT"), "LZ-": ("Bulgaria", "BG"),
+    "M-": ("Isle of Man", "IM"), "N": ("United States", "US"), "OB-": ("Peru", "PE"),
+    "OD-": ("Lebanon", "LB"), "OE-": ("Austria", "AT"), "OH-": ("Finland", "FI"), "OK-": ("Czechia", "CZ"),
+    "OM-": ("Slovakia", "SK"), "OO-": ("Belgium", "BE"), "OY-": ("Denmark", "DK"),
+    "P-": ("North Korea", "KP"), "P2-": ("Papua New Guinea", "PG"), "P4-": ("Aruba", "AW"),
+    "PH-": ("Netherlands", "NL"), "PJ-": ("Curacao", "CW"), "PK-": ("Indonesia", "ID"),
+    "PP-": ("Brazil", "BR"), "PR-": ("Brazil", "BR"), "PS-": ("Brazil", "BR"), "PT-": ("Brazil", "BR"),
+    "PU-": ("Brazil", "BR"), "PZ-": ("Suriname", "SR"), "RA-": ("Russia", "RU"), "RF-": ("Russia", "RU"),
+    "RDPL-": ("Laos", "LA"), "RP-": ("Philippines", "PH"), "S2-": ("Bangladesh", "BD"),
+    "S5-": ("Slovenia", "SI"), "S7-": ("Seychelles", "SC"), "S9-": ("Sao Tome", "ST"),
+    "SE-": ("Sweden", "SE"), "SP-": ("Poland", "PL"), "SN-": ("Poland", "PL"), "ST-": ("Sudan", "SD"),
+    "SU-": ("Egypt", "EG"), "SX-": ("Greece", "GR"), "T7-": ("San Marino", "SM"), "T8-": ("Palau", "PW"),
+    "TC-": ("Turkey", "TR"), "TF-": ("Iceland", "IS"), "TG-": ("Guatemala", "GT"),
+    "TI-": ("Costa Rica", "CR"), "TJ-": ("Cameroon", "CM"), "TL-": ("Central African Rep.", "CF"),
+    "TN-": ("Congo", "CG"), "TR-": ("Gabon", "GA"), "TS-": ("Tunisia", "TN"), "TT-": ("Chad", "TD"),
+    "TU-": ("Ivory Coast", "CI"), "TY-": ("Benin", "BJ"), "TZ-": ("Mali", "ML"), "UK": ("Uzbekistan", "UZ"),
+    "UP-": ("Kazakhstan", "KZ"), "UR-": ("Ukraine", "UA"), "V2-": ("Antigua", "AG"), "V3-": ("Belize", "BZ"),
+    "V4-": ("St Kitts", "KN"), "V5-": ("Namibia", "NA"), "V6-": ("Micronesia", "FM"),
+    "V7-": ("Marshall Islands", "MH"), "V8-": ("Brunei", "BN"), "VH-": ("Australia", "AU"),
+    "VN-": ("Vietnam", "VN"), "VP-A": ("Anguilla", "AI"), "VP-B": ("Bermuda", "BM"),
+    "VQ-B": ("Bermuda", "BM"), "VP-C": ("Cayman Islands", "KY"), "VP-F": ("Falkland Islands", "FK"),
+    "VP-G": ("Gibraltar", "GI"), "VP-L": ("British Virgin Is.", "VG"), "VP-M": ("Montserrat", "MS"),
+    "VQ-T": ("Turks and Caicos", "TC"), "VT-": ("India", "IN"), "XA-": ("Mexico", "MX"),
+    "XB-": ("Mexico", "MX"), "XC-": ("Mexico", "MX"), "XT-": ("Burkina Faso", "BF"),
+    "XU-": ("Cambodia", "KH"), "XY-": ("Myanmar", "MM"), "YA-": ("Afghanistan", "AF"), "YI-": ("Iraq", "IQ"),
+    "YJ-": ("Vanuatu", "VU"), "YK-": ("Syria", "SY"), "YL-": ("Latvia", "LV"), "YN-": ("Nicaragua", "NI"),
+    "YR-": ("Romania", "RO"), "YS-": ("El Salvador", "SV"), "YU-": ("Serbia", "RS"),
+    "YV": ("Venezuela", "VE"), "Z-": ("Zimbabwe", "ZW"), "Z3-": ("North Macedonia", "MK"),
+    "Z8-": ("South Sudan", "SS"), "ZA-": ("Albania", "AL"), "ZK-": ("New Zealand", "NZ"),
+    "ZP-": ("Paraguay", "PY"), "ZS-": ("South Africa", "ZA"), "ZT-": ("South Africa", "ZA"),
+    "ZU-": ("South Africa", "ZA"), "2-": ("Guernsey", "GG"), "3A-": ("Monaco", "MC"),
+    "3B-": ("Mauritius", "MU"), "3C-": ("Equatorial Guinea", "GQ"), "3D-": ("Eswatini", "SZ"),
+    "3DC-": ("Eswatini", "SZ"), "3X-": ("Guinea", "GN"), "4K-": ("Azerbaijan", "AZ"),
+    "4L-": ("Georgia", "GE"), "4O-": ("Montenegro", "ME"), "4R-": ("Sri Lanka", "LK"),
+    "4W-": ("Timor-Leste", "TL"), "4X-": ("Israel", "IL"), "5A-": ("Libya", "LY"), "5B-": ("Cyprus", "CY"),
+    "5H-": ("Tanzania", "TZ"), "5N-": ("Nigeria", "NG"), "5R-": ("Madagascar", "MG"),
+    "5T-": ("Mauritania", "MR"), "5U-": ("Niger", "NE"), "5V-": ("Togo", "TG"), "5W-": ("Samoa", "WS"),
+    "5X-": ("Uganda", "UG"), "5Y-": ("Kenya", "KE"), "6O-": ("Somalia", "SO"), "6V-": ("Senegal", "SN"),
+    "6W-": ("Senegal", "SN"), "6Y-": ("Jamaica", "JM"), "7O-": ("Yemen", "YE"), "7P-": ("Lesotho", "LS"),
+    "7Q-": ("Malawi", "MW"), "7T-": ("Algeria", "DZ"), "8P-": ("Barbados", "BB"), "8Q-": ("Maldives", "MV"),
+    "8R-": ("Guyana", "GY"), "9A-": ("Croatia", "HR"), "9G-": ("Ghana", "GH"), "9H-": ("Malta", "MT"),
+    "9J-": ("Zambia", "ZM"), "9K-": ("Kuwait", "KW"), "9L-": ("Sierra Leone", "SL"),
+    "9M-": ("Malaysia", "MY"), "9N-": ("Nepal", "NP"), "9Q-": ("DR Congo", "CD"), "9S-": ("DR Congo", "CD"),
+    "9T-": ("DR Congo", "CD"), "9U-": ("Burundi", "BI"), "9V-": ("Singapore", "SG"), "9XR-": ("Rwanda", "RW"),
+    "9Y-": ("Trinidad and Tobago", "TT"), "ZJ-": ("Jersey", "JE"),
+}
+
+
+# every plane's 24-bit radio code comes from a block owned by one country, military planes included
+HEX_BLOCKS = [
+    (0x004000, 0x0043FF, "ZW"), (0x006000, 0x006FFF, "MZ"), (0x008000, 0x00FFFF, "ZA"),
+    (0x010000, 0x017FFF, "EG"), (0x018000, 0x01FFFF, "LY"), (0x020000, 0x027FFF, "MA"),
+    (0x028000, 0x02FFFF, "TN"), (0x034000, 0x034FFF, "CM"), (0x038000, 0x038FFF, "CI"),
+    (0x03E000, 0x03EFFF, "GA"), (0x040000, 0x040FFF, "ET"), (0x044000, 0x044FFF, "GH"),
+    (0x04C000, 0x04CFFF, "KE"), (0x054000, 0x054FFF, "MG"), (0x062000, 0x062FFF, "NE"),
+    (0x064000, 0x064FFF, "NG"), (0x068000, 0x068FFF, "UG"), (0x06A000, 0x06AFFF, "QA"),
+    (0x06E000, 0x06EFFF, "RW"), (0x070000, 0x070FFF, "SN"), (0x07C000, 0x07CFFF, "SD"),
+    (0x080000, 0x080FFF, "TZ"), (0x084000, 0x084FFF, "TD"), (0x08A000, 0x08AFFF, "ZM"),
+    (0x08C000, 0x08CFFF, "CD"), (0x090000, 0x090FFF, "AO"), (0x0A0000, 0x0A7FFF, "DZ"),
+    (0x0AC000, 0x0ACFFF, "CO"), (0x0AE000, 0x0AEFFF, "CR"), (0x0B0000, 0x0B0FFF, "CU"),
+    (0x0B2000, 0x0B2FFF, "SV"), (0x0B4000, 0x0B4FFF, "GT"), (0x0BA000, 0x0BAFFF, "HN"),
+    (0x0BE000, 0x0BEFFF, "JM"), (0x0C0000, 0x0C0FFF, "NI"), (0x0C2000, 0x0C2FFF, "PA"),
+    (0x0C4000, 0x0C4FFF, "DO"), (0x0C6000, 0x0C6FFF, "TT"), (0x0D0000, 0x0D7FFF, "MX"),
+    (0x0D8000, 0x0DFFFF, "VE"), (0x100000, 0x1FFFFF, "RU"), (0x300000, 0x33FFFF, "IT"),
+    (0x340000, 0x37FFFF, "ES"), (0x380000, 0x3BFFFF, "FR"), (0x3C0000, 0x3FFFFF, "DE"),
+    (0x400000, 0x43FFFF, "GB"), (0x440000, 0x447FFF, "AT"), (0x448000, 0x44FFFF, "BE"),
+    (0x450000, 0x457FFF, "BG"), (0x458000, 0x45FFFF, "DK"), (0x460000, 0x467FFF, "FI"),
+    (0x468000, 0x46FFFF, "GR"), (0x470000, 0x477FFF, "HU"), (0x478000, 0x47FFFF, "NO"),
+    (0x480000, 0x487FFF, "NL"), (0x488000, 0x48FFFF, "PL"), (0x490000, 0x497FFF, "PT"),
+    (0x498000, 0x49FFFF, "CZ"), (0x4A0000, 0x4A7FFF, "RO"), (0x4A8000, 0x4AFFFF, "SE"),
+    (0x4B0000, 0x4B7FFF, "CH"), (0x4B8000, 0x4BFFFF, "TR"), (0x4C0000, 0x4C7FFF, "RS"),
+    (0x4C8000, 0x4C83FF, "CY"), (0x4CA000, 0x4CAFFF, "IE"), (0x4CC000, 0x4CCFFF, "IS"),
+    (0x4D0000, 0x4D03FF, "LU"), (0x4D2000, 0x4D2FFF, "MT"), (0x508000, 0x50FFFF, "UA"),
+    (0x501C00, 0x501FFF, "HR"), (0x502C00, 0x502FFF, "LV"), (0x503C00, 0x503FFF, "LT"),
+    (0x505C00, 0x505FFF, "SK"), (0x506C00, 0x506FFF, "SI"), (0x507C00, 0x507FFF, "UZ"),
+    (0x510000, 0x5103FF, "BY"), (0x511000, 0x5113FF, "EE"), (0x514000, 0x5143FF, "GE"),
+    (0x600000, 0x6003FF, "AM"), (0x600800, 0x600BFF, "AZ"), (0x683000, 0x6833FF, "KZ"),
+    (0x700000, 0x700FFF, "AF"), (0x702000, 0x702FFF, "BD"), (0x704000, 0x704FFF, "MM"),
+    (0x706000, 0x706FFF, "KW"), (0x708000, 0x708FFF, "LA"), (0x70A000, 0x70AFFF, "NP"),
+    (0x70C000, 0x70C3FF, "OM"), (0x70E000, 0x70EFFF, "KH"), (0x710000, 0x717FFF, "SA"),
+    (0x718000, 0x71FFFF, "KR"), (0x720000, 0x727FFF, "KP"), (0x728000, 0x72FFFF, "IQ"),
+    (0x730000, 0x737FFF, "IR"), (0x738000, 0x73FFFF, "IL"), (0x740000, 0x747FFF, "JO"),
+    (0x748000, 0x74FFFF, "LB"), (0x750000, 0x757FFF, "MY"), (0x758000, 0x75FFFF, "PH"),
+    (0x760000, 0x767FFF, "PK"), (0x768000, 0x76FFFF, "SG"), (0x770000, 0x777FFF, "LK"),
+    (0x778000, 0x77FFFF, "SY"), (0x780000, 0x7BFFFF, "CN"), (0x7C0000, 0x7FFFFF, "AU"),
+    (0x800000, 0x83FFFF, "IN"), (0x840000, 0x87FFFF, "JP"), (0x880000, 0x887FFF, "TH"),
+    (0x888000, 0x88FFFF, "VN"), (0x890000, 0x890FFF, "YE"), (0x894000, 0x894FFF, "BH"),
+    (0x895000, 0x8953FF, "BN"), (0x896000, 0x896FFF, "AE"), (0x899000, 0x8993FF, "TW"),
+    (0x8A0000, 0x8A7FFF, "ID"), (0xA00000, 0xAFFFFF, "US"), (0xC00000, 0xC3FFFF, "CA"),
+    (0xC80000, 0xC87FFF, "NZ"), (0xE00000, 0xE3FFFF, "AR"), (0xE40000, 0xE7FFFF, "BR"),
+    (0xE80000, 0xE80FFF, "CL"), (0xE84000, 0xE84FFF, "EC"), (0xE88000, 0xE88FFF, "PY"),
+    (0xE8C000, 0xE8CFFF, "PE"), (0xE90000, 0xE90FFF, "UY"), (0xE94000, 0xE94FFF, "BO"),
+]
+
+
+def country_from_hex(code):
+    """'AE0384' -> ('United States', 'US'). Used when the registration doesn't tell."""
+    try:
+        number = int(code or "", 16)
+    except ValueError:
+        return "-", None
+    iso = next((c for low, high, c in HEX_BLOCKS if low <= number <= high), None)
+    names = {c: name for name, c in PREFIXES.values()} | {"TW": "Taiwan"}
+    return (names[iso], iso) if iso else ("-", None)
+
+
+def country_from_reg(reg, country_id=None):
+    reg = (reg or "").upper()
+    if country_id == 236:  # FR24's ID for the US; military serials have no prefix
+        return "United States", "US"
+    if reg.startswith("B-"):  # shared by four places, told apart by what follows
+        if reg[2:].isdigit() and len(reg) == 7:
+            return "Taiwan", "TW"
+        if reg[2:3] in ("H", "K", "L") and reg[2:].isalpha():
+            return "Hong Kong", "HK"
+        if reg[2:3] == "M" and reg[2:].isalpha():
+            return "Macau", "MO"
+    for prefix in sorted(PREFIXES, key=len, reverse=True):
+        if reg.startswith(prefix):
+            return PREFIXES[prefix]
+    return "-", None
+
+
+def timezone_label(tz):
+    """'CET (UTC+01:00)' like the app, or 'UTC' when the airport is unknown."""
+    offset = tz.get("offset")
+    if offset is None:
+        return "UTC"
+    hours, minutes = divmod(abs(offset) // 60, 60)
+    utc = f"UTC{'-' if offset < 0 else '+'}{hours:02}:{minutes:02}"
+    abbr = tz.get("abbr") or ""
+    return f"{abbr} ({utc})" if abbr.isalpha() else utc
+
+
+def font(size, bold=False, medium=False):
+    style = "Bold" if bold else "Regular"
+    for name in (f"Roboto-{'Medium' if medium else style}.ttf", f"LiberationSans-{style}.ttf",
+                 "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"):
+        hits = glob.glob(f"/usr/share/fonts/**/{name}", recursive=True)
+        if hits:
+            return ImageFont.truetype(hits[0], size)
+    return ImageFont.load_default(size)
+
+
+def us_flag():
+    """Drawn pixel by pixel: 13 stripes of exactly 2px stay sharp, unlike a shrunk image."""
+    flag = Image.new("RGBA", (48, 26), "#ffffff")
+    g = ImageDraw.Draw(flag)
+    for y in range(0, 26, 4):
+        g.rectangle([0, y, 47, y + 1], fill="#c8102e")
+    g.rectangle([0, 0, 21, 13], fill="#2a2f6c")
+    for row, y in enumerate(range(2, 13, 3)):
+        for x in range(2 + (row % 2) * 2, 21, 4):
+            g.point((x, y), fill="#ffffff")
+    return flag
+
+
+def flag_image(iso):
+    """Flat 48x26 flag like the app's, or None if it isn't available."""
+    if not iso:
+        return None
+    if iso == "US":
+        return us_flag()
+    try:
+        png = subprocess.run(["rsvg-convert", "-w", "48", "-h", "26", f"{FLAG_DIR}/{iso.lower()}.svg"],
+                             capture_output=True, check=True, timeout=10).stdout
+        return Image.open(io.BytesIO(png)).convert("RGBA")
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def plane_icon(size, fill=None, outline=None):
+    """Top-down airliner pointing right, drawn large then shrunk for smooth edges."""
+    pts = [(96, 50), (86, 43), (64, 43), (40, 6), (30, 6), (42, 43), (20, 43), (11, 30), (4, 30),
+           (9, 50), (4, 70), (11, 70), (20, 57), (42, 57), (30, 94), (40, 94), (64, 57), (86, 57)]
+    big = Image.new("RGBA", (400, 400))
+    d = ImageDraw.Draw(big)
+    scaled = [(x * 4, y * 4) for x, y in pts]
+    if fill:
+        d.polygon(scaled, fill=fill)
+    else:
+        d.line(scaled + scaled[:2], fill=outline, width=20, joint="curve")
+    return big.resize((size, size), Image.LANCZOS)
+
+
+def altitude_icon():
+    """Side-on plane above an up/down arrow, traced from the app. Drawn 8x then shrunk."""
+    big = Image.new("RGBA", (760, 576))
+    d = ImageDraw.Draw(big)
+    plane = [(150, 143), (230, 192), (327, 192), (267, 101), (276, 92), (290, 95), (425, 189), (500, 193),
+             (540, 202), (565, 217), (567, 232), (545, 249), (200, 249), (150, 143)]
+    arrow = [[(358, 302), (358, 490)], [(308, 350), (358, 300), (408, 350)], [(308, 440), (358, 490), (408, 440)]]
+    for path in [plane] + arrow:
+        d.line(path, fill="#3a3a3a", width=21, joint="curve")
+        for x, y in path:
+            d.ellipse([x - 10, y - 10, x + 10, y + 10], fill="#3a3a3a")
+    return big.resize((95, 72), Image.LANCZOS)
+
+
+def fetch_photo(details):
+    """First FR24 (JetPhotos) picture as (image, photographer), or (None, None).
+    Uses the 'medium' size: it has no black bar baked in, so the credit is drawn by us."""
+    images = ((details.get("aircraft") or {}).get("images") or {}).get("medium") or []
+    if not images:
+        return None, None
+    try:
+        r = requests.get(images[0]["src"], timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+        r.raise_for_status()
+        photo = Image.open(io.BytesIO(r.content)).convert("RGB")
+        return photo, images[0].get("copyright") or "Unknown photographer"
+    except Exception as e:
+        log.warning(f"Photo download failed: {e}")
+        return None, None
+
+
+def photo_dots(details):
+    """How many swipe dots the app shows: one per photo (3 at most) plus its 'upload yours' page."""
+    photos = ((details.get("aircraft") or {}).get("images") or {}).get("medium") or []
+    return min(len(photos), 3) + 1 if photos else 0
+
+
+def add_photo_dots(im, count, y=418):
+    """See-through white dots centred on the photo, the first one bright."""
+    size, gap, scale = 17, 33.6, 4  # drawn large then shrunk for smooth edges
+    for i in range(count):
+        dot = Image.new("L", (size * scale, size * scale))
+        ImageDraw.Draw(dot).ellipse([0, 0, size * scale - 1, size * scale - 1], fill=204 if i == 0 else 79)
+        dot = dot.resize((size, size), Image.LANCZOS)
+        x = W / 2 + (i - (count - 1) / 2) * gap
+        im.paste(WHITE, (round(x - size / 2), y - size // 2), dot)
+
+
+def fade_strip(width, height, alpha):
+    """See-through dark strip that fades evenly from the left edge to nothing."""
+    mask = Image.new("L", (width, 1))
+    mask.putdata([round(alpha * (1 - x / width)) for x in range(width)])
+    strip = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    strip.putalpha(mask.resize((width, height)))
+    return strip
+
+
+def add_top10_strip(card, rank, viewers):
+    """Lay the see-through '#1 Worldwide / Tracked by' strip over the top of the photo."""
+    gold = "#e8bd45"
+    out = card.convert("RGBA")
+    out.alpha_composite(Image.new("RGBA", (W, 51), (64, 64, 64, 201)), (0, 140))
+    out = out.convert("RGB")
+    g = ImageDraw.Draw(out)
+    mid, bold, plain = 166, font(24, True), font(24)
+
+    g.text((16, mid), f"#{rank}", font=bold, fill=gold, anchor="lm")
+    g.text((16 + g.textlength(f"#{rank} ", bold), mid), "Worldwide", font=plain, fill=gold, anchor="lm")
+
+    g.rounded_rectangle([512, 154, 565, 177], 4, fill=gold)
+    g.text((538, mid), "LIVE", font=font(18, True), fill="#444850", anchor="mm")
+    # people icon
+    for cx, r, base in ((474, 4, 174), (494, 4, 174), (484, 5, 176)):
+        g.ellipse([cx - r, base - 19, cx + r, base - 19 + 2 * r], fill=gold)
+        g.pieslice([cx - r - 3, base - 8, cx + r + 3, base + 4], 180, 360, fill=gold)
+
+    count = f"{viewers:,}"
+    g.text((456, mid), count, font=bold, fill=gold, anchor="rm")
+    g.text((456 - g.textlength(count, bold), mid), "Tracked by ", font=plain, fill=gold, anchor="rm")
+    return out
+
+
+def no_photo_panel(height=342):
+    """The 'Aircraft photo not available' panel: a drawn sky, icon and text."""
+    stops = [(0.0, (70, 122, 176)), (0.35, (158, 184, 206)), (0.55, (84, 118, 156)), (1.0, (56, 88, 128))]
+    column = []
+    for y in range(height):
+        t = y / (height - 1)
+        for (a, ca), (b, cb) in zip(stops, stops[1:]):
+            if a <= t <= b:
+                k = (t - a) / (b - a)
+                column.append(tuple(round(ca[i] + (cb[i] - ca[i]) * k) for i in range(3)))
+                break
+    panel = Image.new("RGB", (1, height))
+    panel.putdata(column)
+    panel = panel.resize((W, height))
+    g = ImageDraw.Draw(panel)
+    # two stacked frames, a plane and a crossed circle
+    g.line([(234, 133), (227, 133), (227, 54), (334, 54), (334, 62)], fill=WHITE, width=3)
+    g.rectangle([238, 66, 346, 143], outline=WHITE, width=3)
+    icon = plane_icon(54, outline=WHITE).rotate(25, resample=Image.BICUBIC)
+    panel.paste(icon, (265, 77), icon)
+    g.ellipse([317, 112, 355, 150], fill=(130, 160, 188), outline=WHITE, width=3)
+    g.line([(328, 123), (344, 139)], fill=WHITE, width=3)
+    g.line([(344, 123), (328, 139)], fill=WHITE, width=3)
+
+    g.text((W // 2, 188), "Aircraft photo not available", font=font(26, True), fill=WHITE, anchor="mm")
+    body = font(23)
+    g.text((W // 2, 239), "If you have a photo and want it to appear on", font=body, fill=WHITE, anchor="mm")
+    lead, link = "Flightradar24, upload it to ", "jetphotos.com"
+    x = (W - g.textlength(lead + link, body)) / 2
+    g.text((x, 275), lead, font=body, fill=WHITE, anchor="lm")
+    g.text((x + g.textlength(lead, body), 275), link, font=body, fill="#7cc4ff", anchor="lm")
+    return panel
+
+
+def recent_flights_bar(reg):
+    bar = Image.new("RGB", (W, 67), "#327cb7")
+    g = ImageDraw.Draw(bar)
+    g.rectangle([60, 18, 95, 50], outline=WHITE, width=2)  # calendar
+    g.line([(60, 26), (95, 26)], fill=WHITE, width=2)
+    for x in (69, 86):
+        g.line([(x, 13), (x, 21)], fill=WHITE, width=2)
+    for x in (67, 76, 85):
+        for y in (32, 41):
+            g.rectangle([x, y, x + 3, y + 3], fill=WHITE)
+    g.text((124, 34), f"Recent {reg} flights", font=font(26, True), fill=WHITE, anchor="lm")
+    g.line([(541, 27), (551, 37), (561, 27)], fill=WHITE, width=2, joint="curve")
+    return bar
+
+
+def assemble(card, flight, has_photo):
+    """Stack header, photo area, details, 'Recent flights' bar and altitude."""
+    photo_part = card.crop((0, 140, W, 467)) if has_photo else no_photo_panel()
+    parts = [card.crop((0, 0, W, 140)), photo_part, card.crop((0, 467, W, 930)),
+             recent_flights_bar(flight.registration or "N/A"), card.crop((0, 930, W, H))]
+    out = Image.new("RGB", (W, sum(p.height for p in parts)), GREY)
+    y = 0
+    for part in parts:
+        out.paste(part, (0, y))
+        y += part.height
+    return out
+
+
+def add_map_area(card, map_picture=None):
+    """The full tablet screen, with the map area on the right (plain grey without a map)."""
+    out = Image.new("RGB", (W + MAP_W, SCREEN_H), "#808080")
+    if map_picture:
+        out.paste(map_picture, (W, 0))
+    # the app darkens the top of the map, so the logo and status icons stand out
+    fade = Image.new("L", (1, 170))
+    fade.putdata([round(143 * (1 - y / 170)) for y in range(170)])
+    out.paste((0, 0, 0), (W, 0), fade.resize((MAP_W, 170)))
+    out.paste(card.crop((0, 0, W, min(card.height, TOOLBAR_Y))), (0, 0))
+    logo = Image.open(MAP_LOGO).convert("RGBA")
+    logo = logo.resize((298, round(298 * logo.height / logo.width)), Image.LANCZOS)
+    out.paste(logo, (851, 60), logo)  # same spot as the app
+    return out
+
+
+def add_tablet_bars(screen, moment, battery=None):
+    """The tablet's status bar, the app's bottom toolbar and the tablet's navigation bar."""
+    local = datetime.fromtimestamp(moment, ZoneInfo(TABLET_TZ))
+    # charge and notifications are made up, but steady: cards from the same hour show the same ones
+    steady = random.Random(int(moment // 3600))
+    if battery is None:
+        battery = steady.randint(35, 95)
+    icons = Image.open(TABLET_ICONS).convert("RGBA")
+    g = ImageDraw.Draw(screen)
+    light = "#f0f0f0"
+
+    def icon(box, x, y):
+        part = icons.crop(box)
+        screen.paste(part, (x, y), part)
+
+    # status bar, left: time, date, notifications
+    clock, day = local.strftime("%I:%M").lstrip("0"), f"{local:%a, %b} {local.day}"
+    x = 35
+    g.text((x, 28), clock, font=font(25), fill=light, anchor="ls")
+    x += g.textlength(clock, font(25)) + 18
+    g.text((x, 28), day, font=font(25), fill=light, anchor="ls")
+    x = round(x + g.textlength(day, font(25)) + 14)
+    # three from the catalog, repeats allowed like on the real tablet, then a dot for "more"
+    catalog = sorted(NOTIFICATION_ICONS.glob("*.png"))
+    for path in steady.choices(catalog, k=3):
+        part = Image.open(path).convert("RGBA")
+        screen.paste(part, (x, 6), part)
+        x += 33
+    g.ellipse([x + 11, 16, x + 17, 22], fill=light)
+
+    # status bar, right: sound off, location, wifi, battery
+    level = f"{battery}%"
+    g.text((1949, 28), level, font=font(25), fill=light, anchor="rs")
+    icon((130, 81, 217, 109), round(1949 - g.textlength(level, font(25)) - 92), 6)
+    scale = 4  # drawn large then shrunk for smooth edges
+    shape = Image.new("L", (14 * scale, 21 * scale))
+    b = ImageDraw.Draw(shape)
+    b.rounded_rectangle([3.5 * scale, 0, 10.5 * scale, 8 * scale], 1.5 * scale, fill=90)
+    b.rounded_rectangle([0, 3 * scale, 14 * scale - 1, 21 * scale - 1], 3 * scale, fill=90)
+    charged = shape.point(lambda v: 240 if v else 0)
+    empty = round((20.5 - 0.16 * battery) * scale)
+    shape.paste(charged.crop((0, empty, shape.width, shape.height)), (0, empty))
+    screen.paste((255, 255, 255), (1952, 9), shape.resize((14, 21), Image.LANCZOS))
+
+    # app toolbar, with the soft shadow it casts on the panel
+    for i in range(6):
+        row = screen.crop((0, TOOLBAR_Y - 6 + i, W, TOOLBAR_Y - 5 + i))
+        screen.paste(row.point(lambda v, i=i: round(v * (1 - 0.035 * (i + 1)))), (0, TOOLBAR_Y - 6 + i))
+    g.rectangle([0, TOOLBAR_Y, W - 1, NAV_Y - 1], fill="#303030")
+    icon((0, 0, 578, 81), 0, TOOLBAR_Y + 4)
+
+    # navigation bar: solid under the panel, see-through over the map
+    g.rectangle([0, NAV_Y, W - 1, SCREEN_H], fill="#262626")
+    strip = screen.crop((W, NAV_Y, W + MAP_W, SCREEN_H))
+    screen.paste(strip.point(lambda v: round(v * 0.63)), (W, NAV_Y))
+    buttons = Image.new("L", (930 * scale, 32 * scale))
+    b = ImageDraw.Draw(buttons)
+    line = 2 * scale
+    for cx in (12, 22.5, 33):  # recent apps
+        b.rounded_rectangle([(cx - 1) * scale, 3 * scale, (cx + 1) * scale, 28 * scale], scale, fill=185)
+    b.rounded_rectangle([449 * scale, 3 * scale, 475 * scale, 29 * scale], 8 * scale, outline=200, width=line)  # home
+    b.line([(p * scale, q * scale) for p, q in ((909, 3), (896, 16), (909, 29))], fill=200, width=line, joint="curve")
+    screen.paste((255, 255, 255), (538, 1193), buttons.resize((930, 32), Image.LANCZOS))
+    return screen
+
+
+def render_card(flight, details, photo=None, credit=None, top10=None, moment=None, map_picture=None):
+    im = Image.new("RGB", (W, H), GREY)
+    g = ImageDraw.Draw(im)
+
+    def text(x, y, s, size, color=DARK, bold=False, anchor="la", max_width=None, medium=False):
+        s, f = str(s), font(size, bold, medium)
+        if max_width and g.textlength(s, f) > max_width:
+            while s and g.textlength(s + "…", f) > max_width:
+                s = s[:-1]
+            s += "…"
+        g.text((x, y), s, font=f, fill=color, anchor=anchor)
+
+    def paste(icon, x, y):
+        im.paste(icon, (x, y), icon)
+
+    def pair(x, y, label, value, max_width):
+        text(x, y, label, 18, LABEL, medium=True)
+        text(x, y + 26, value, 25, max_width=max_width)
+
+    def label_note(x, y, label, note):
+        """Dark '(note)' after a label, e.g. AGE (Feb 1960)."""
+        text(x + g.textlength(label, font(18, medium=True)) + 11, y, f"({note})", 18, DARK, medium=True)
+
+    aircraft = details.get("aircraft") or {}
+    airport = details.get("airport") or {}
+    times = details.get("time") or {}
+    code = flight.aircraft_code or "N/A"
+
+    # header (positions measured from the app)
+    g.rectangle([0, 0, W, 140], fill=DARK)
+    g.line([(58, 86), (36, 86)], fill=WHITE, width=3)
+    g.line([(46, 75), (35, 86), (46, 97)], fill=WHITE, width=3, joint="curve")
+    operator = (details.get("airline") or details.get("owner") or {}).get("name") or "Private owner"
+    identification = details.get("identification") or {}
+    title = identification.get("callsign") or flight.callsign
+    title = None if title in ("", "N/A") else title
+    number = (identification.get("number") or {}).get("default")
+
+    def badge(x, label, color):
+        width = g.textlength(label, font(18, True)) + 14
+        g.rounded_rectangle([x, 59, x + width, 86], 5, fill=color)
+        text(x + 7, 73, label, 18, WHITE, True, "lm")
+        return x + width + 7
+
+    x = 93 if title else 100
+    if title:
+        text(x, 74, title, 36, "#f5b81c", True, "lm")
+        x += g.textlength(title, font(36, True)) + 9
+        if number and number != title:
+            x = badge(x, number, "#a9a9a9")
+    badge(x, code, "#0b639c")
+    text(93, 110, operator, 24, WHITE, anchor="lm", max_width=335)
+    logo = Image.open(LOGO).convert("RGBA")
+    logo = logo.resize((114, round(114 * logo.height / logo.width)), Image.LANCZOS)
+    paste(logo, 446, 98)
+    # star (decoration only, the app hides it when there is no callsign)
+    star = [(545, 55), (550, 65), (562, 66), (553, 74), (556, 86), (545, 80), (534, 86), (537, 74),
+            (528, 66), (540, 65)]
+    if title:
+        g.line(star + star[:2], fill=YELLOW, width=3, joint="curve")
+
+    # photo: fill the box, centre-cropped
+    top, box_h = 140, 327
+    g.rectangle([0, top, W, top + box_h], fill="#b7c3d0")
+    if photo:
+        scale = max(W / photo.width, box_h / photo.height)
+        p = photo.resize((round(photo.width * scale), round(photo.height * scale)), Image.LANCZOS)
+        left, upper = (p.width - W) // 2, (p.height - box_h) // 2
+        im.paste(p.crop((left, upper, left + W, upper + box_h)), (0, top))
+        if credit:
+            paste(fade_strip(290, 47, 62), 0, top + box_h - 47)
+            text(13, top + box_h - 24, f"© {credit}", 18, WHITE, anchor="lm", max_width=W - 30)
+
+        add_photo_dots(im, photo_dots(details))
+
+    # "open photo" button, bottom right of the photo (decoration only)
+    bx, by = 532, top + box_h - 49
+    g.line([(bx + 14, by + 3), (bx, by + 3), (bx, by + 33), (bx + 31, by + 33), (bx + 31, by + 19)],
+           fill=WHITE, width=3, joint="curve")
+    g.line([(bx + 14, by + 19), (bx + 31, by + 2)], fill=WHITE, width=3)
+    g.line([(bx + 20, by + 2), (bx + 32, by + 2), (bx + 32, by + 14)], fill=WHITE, width=3)
+
+    # route
+    for cx, key in ((145, "origin"), (437, "destination")):
+        a = airport.get(key) or {}
+        iata = (a.get("code") or {}).get("iata") or "N/A"
+        city = ((a.get("position") or {}).get("region") or {}).get("city") or "Not available"
+        tz = a.get("timezone") or {}
+        text(cx, 474, iata, 74, anchor="ma")
+        text(cx, 555, city.upper(), 23, anchor="ma", max_width=270)
+        leg_time = (times.get("real") or {}).get("departure") if key == "origin" else \
+            (times.get("estimated") or {}).get("arrival")
+        if tz.get("offset") is not None or leg_time:  # unknown airport: its time is shown in UTC
+            text(cx, 587, timezone_label(tz), 18, "#999999", anchor="ma", medium=True)
+    g.line([290, 467, 290, 620], fill=WHITE, width=4)
+    g.ellipse([254, 481, 326, 553], fill=WHITE)
+    paste(plane_icon(52, fill=YELLOW), 264, 491)
+
+    # times
+    def clock(kind, leg, place):
+        ts = (times.get(kind) or {}).get(leg)
+        if not ts:
+            return "-"
+        offset = ((airport.get(place) or {}).get("timezone") or {}).get("offset") or 0
+        local = datetime.fromtimestamp(ts, timezone(timedelta(seconds=offset)))
+        return local.strftime("%I:%M %p").lstrip("0")
+
+    def show_time(right, value):
+        clock_part, _, half = value.partition(" ")
+        if half:
+            text(right, 661, half, 15, anchor="rs")
+            right -= g.textlength(half, font(15)) + 3
+        text(right, 661, clock_part, 30, anchor="rs")
+
+    g.rectangle([0, 621, W, 680], fill="#dddddd")
+    for line in ([0, 621, W, 621], [290, 621, 290, 680], [0, 680, W, 680]):
+        g.line(line, fill=WHITE, width=4)
+    text(13, 638, "ACTUAL", 22, LABEL, medium=True)
+    show_time(276, clock("real", "departure", "origin"))
+    text(305, 638, "ESTIMATED", 22, LABEL, medium=True)
+    show_time(566, clock("estimated", "arrival", "destination"))
+
+    # aircraft block
+    g.rectangle([0, 683, 89, H], fill="#dcdcdc")
+    g.line([91, 682, 91, H], fill=WHITE, width=4)
+    paste(plane_icon(52, outline="#444444").rotate(90), 20, 704)
+    model = (aircraft.get("model") or {}).get("text") or code
+    pair(118, 700, "AIRCRAFT TYPE", model, W - 140)
+    label_note(118, 700, "AIRCRAFT TYPE", code)
+    g.line([118, 768, 556, 768], fill=WHITE, width=3)
+    pair(118, 782, "REGISTRATION", flight.registration or "N/A", 220)
+    country, iso = country_from_reg(flight.registration, aircraft.get("countryId"))
+    if not iso:
+        country, iso = country_from_hex(aircraft.get("hex"))
+    flag = flag_image(iso)
+    if flag:
+        text(350, 782, "COUNTRY OF REG.", 18, LABEL, medium=True)
+        paste(flag, 350, 806)
+    else:
+        pair(350, 782, "COUNTRY OF REG.", country, 215)
+    pair(118, 857, "SERIAL NUMBER (MSN)", aircraft.get("msn") or "-", 220)
+    pair(350, 857, "AGE", aircraft.get("age") or "-", 215)
+    built = aircraft.get("built")
+    if built:
+        label_note(350, 857, "AGE", built)
+
+    # altitude block
+    g.line([0, 930, W, 930], fill=WHITE, width=4)
+    paste(altitude_icon(), 0, 943)
+    pair(118, 948, "BAROMETRIC ALTITUDE", f"{flight.altitude:,} ft", 220)
+    pair(350, 948, "VERTICAL SPEED", f"{flight.vertical_speed:+,} fpm" if flight.vertical_speed else "0 fpm", 215)
+    out = assemble(im, flight, photo is not None)
+    if top10:
+        out = add_top10_strip(out, *top10)
+    return add_tablet_bars(add_map_area(out, map_picture), moment or time.time())

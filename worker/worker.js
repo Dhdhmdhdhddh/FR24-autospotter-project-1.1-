@@ -1,0 +1,70 @@
+// The Discord command listener (Cloudflare Worker "fr24-autospotter").
+// It answers Discord right away, then wakes up GitHub, which does the real work and posts the result.
+// Needs one secret, GITHUB_TOKEN: a fine-grained token for this repository with "Actions: read and write".
+
+const PUBLIC_KEY = "84b7ff746b10c12d0cab1483f937825c317e67b2fd3f99eb2ec183c53be9268a"; // the bot's, not a secret
+const REPO = "Dhdhmdhdhddh/FR24-autospotter-project-1.1-";
+const BRANCH = "test"; // whose code makes the cards
+const COMMANDS = ["idcheck", "cardmake"];
+
+const hexToBytes = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
+const answer = (data) => Response.json(data);
+const whisper = (content) => answer({ type: 4, data: { content, flags: 64 } }); // only the person who typed it sees it
+
+async function isFromDiscord(request, body, publicKey) {
+  const signature = request.headers.get("x-signature-ed25519") ?? "";
+  const timestamp = request.headers.get("x-signature-timestamp") ?? "";
+  if (!/^[0-9a-f]{128}$/i.test(signature) || !timestamp) return false;
+  const key = await crypto.subtle.importKey("raw", hexToBytes(publicKey), { name: "Ed25519" }, false, ["verify"]);
+  return crypto.subtle.verify("Ed25519", key, hexToBytes(signature), new TextEncoder().encode(timestamp + body));
+}
+
+async function wakeGitHub(interaction, options, env) {
+  const response = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/commands.yml/dispatches`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "fr24-autospotter",
+    },
+    body: JSON.stringify({
+      ref: BRANCH,
+      inputs: {
+        command: interaction.data.name,
+        flight_id: options.id ?? "",
+        time: options.time ?? "",
+        reply_to: `${interaction.application_id}/${interaction.token}`,
+      },
+    }),
+  });
+  if (response.ok) return;
+  console.error("GitHub said", response.status, await response.text());
+  await fetch(`https://discord.com/api/v10/webhooks/${interaction.application_id}/${interaction.token}/messages/@original`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: `I couldn't wake up GitHub (code ${response.status}).` }),
+  });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    if (request.method !== "POST") return new Response("FR24 autospotter is listening.");
+    const body = await request.text();
+    if (!(await isFromDiscord(request, body, env.DISCORD_PUBLIC_KEY ?? PUBLIC_KEY))) {
+      return new Response("Not from Discord", { status: 401 });
+    }
+    const interaction = JSON.parse(body);
+    if (interaction.type === 1) return answer({ type: 1 }); // Discord checking that we're here
+    if (interaction.type !== 2 || !COMMANDS.includes(interaction.data.name)) return whisper("I don't know that command.");
+
+    const options = Object.fromEntries((interaction.data.options ?? []).map((o) => [o.name, String(o.value).trim()]));
+    if (!/^[0-9a-f]{6,9}$/i.test(options.id ?? "")) {
+      return whisper("That doesn't look like a flight ID. It should look like `4333002e`.");
+    }
+    if (options.time && !/^(\d{4}-\d\d-\d\d[ T])?\d{1,2}:\d\d$/.test(options.time)) {
+      return whisper("Write the time like `07:30`, or `2026-12-31 07:30` with the date. It's in UTC.");
+    }
+    ctx.waitUntil(wakeGitHub(interaction, options, env));
+    return answer({ type: 5 }); // "thinking…" until GitHub fills in the answer
+  },
+};

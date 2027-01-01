@@ -53,7 +53,8 @@ def main():
             live        = fmt_count(flight.get("live_clicks"))
             total       = fmt_count(flight.get("total_clicks"))
             squawk      = flight.get("squawk")
-            flight_id   = flight.get("flight_id")
+            # this feed gives the ID as a plain number; FR24's links and replays use the hex form
+            flight_id   = f"{int(flight['flight_id']):x}" if flight.get("flight_id") else None
             fr24_link   = f"https://www.flightradar24.com/{callsign}/{flight_id}" if flight_id and callsign != "N/A" else None
 
             line = f"`{i}.` **{callsign}**"
@@ -67,6 +68,9 @@ def main():
                 line += f" · Squawk {squawk_str}{warning}"
             if fr24_link:
                 line += f" · [Track]({fr24_link})"
+
+            if flight_id:
+                line += f" · ID `{flight_id}`"
 
             lines.append(line)
         except Exception:

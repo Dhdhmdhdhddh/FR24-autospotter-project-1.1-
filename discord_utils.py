@@ -1,7 +1,9 @@
 """
-Shared Discord webhook sender with rate-limit handling.
+Shared Discord sender with rate-limit handling, and the "Make card" buttons.
 """
 
+import functools
+import os
 import time
 import logging
 import requests
@@ -9,6 +11,22 @@ import requests
 log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 4
+API = "https://discord.com/api/v10"
+
+
+def card_button(flight_id, moment, label="Make card", private=False):
+    """A button that makes the card of this flight at this moment. worker/worker.js handles the tap.
+
+    private: only the person who tapped it sees the card.
+    """
+    branch = "test" if os.environ.get("GITHUB_REF_NAME") == "test" else "main"  # whose code makes the card
+    return {"type": 2, "style": 2, "label": str(label),
+            "custom_id": f"card:{branch}:{'private' if private else 'public'}:{flight_id}:{int(moment)}"}
+
+
+def button_rows(buttons):
+    """Discord wants buttons in rows of at most five."""
+    return [{"type": 1, "components": buttons[i:i + 5]} for i in range(0, len(buttons), 5)]
 
 
 def _retry_after(response):
@@ -23,9 +41,22 @@ def _retry_after(response):
         return 2.0
 
 
-def send_discord(webhook_url, content=None, embed=None, embeds=None):
+@functools.cache
+def webhook_channel(webhook_url):
+    """The ID of the channel a webhook posts to, or None."""
+    try:
+        return requests.get(webhook_url, timeout=10).json().get("channel_id")
+    except Exception as e:
+        log.warning(f"Could not look up the webhook's channel: {type(e).__name__}")
+        return None
+
+
+def send_discord(webhook_url, content=None, embed=None, embeds=None, buttons=None):
     """Post to a Discord webhook. Retries on rate limits and server errors.
-    Returns True if Discord accepted the message."""
+    Returns True if Discord accepted the message.
+
+    Buttons only work on the bot's own posts, so with buttons the bot posts to the webhook's channel.
+    If it can't, the webhook posts it without them."""
     if not webhook_url:
         return False
     payload = {}
@@ -36,11 +67,21 @@ def send_discord(webhook_url, content=None, embed=None, embeds=None):
     elif embeds:
         payload["embeds"] = embeds
 
+    token = os.environ.get("DISCORD_BOT_TOKEN")
+    if buttons and token and (channel := webhook_channel(webhook_url)):
+        if _post(f"{API}/channels/{channel}/messages", {**payload, "components": button_rows(buttons)},
+                 {"Authorization": f"Bot {token}", "User-Agent": "DiscordBot (autospotter, 1.0)"}):
+            return True
+        log.warning("The bot couldn't post, so the webhook does it without buttons")
+    return _post(webhook_url, payload)
+
+
+def _post(url, payload, headers=None):
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            r = requests.post(webhook_url, json=payload, timeout=10)
-        except Exception as e:
-            log.warning(f"Discord send failed (attempt {attempt}/{MAX_ATTEMPTS}): {e}")
+            r = requests.post(url, json=payload, headers=headers, timeout=10)
+        except Exception as e:  # only the type: the full text contains the webhook's address
+            log.warning(f"Discord send failed (attempt {attempt}/{MAX_ATTEMPTS}): {type(e).__name__}")
             time.sleep(2 * attempt)
             continue
 

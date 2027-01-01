@@ -11,7 +11,6 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from zoneinfo import ZoneInfo
 
 import requests
 
@@ -107,6 +106,13 @@ def flight_span(flight):
     return takeoff, landing_or_eta(flight) or (airborne or [track[-1]["timestamp"]])[-1]
 
 
+def departure(flight):
+    """When it took off. Recordings often start a few minutes in, so go back by how high it already was."""
+    takeoff = flight_span(flight)[0]
+    height = feet(point_at(flight["track"], takeoff))
+    return takeoff - height / 1500 * 60 if height < 10000 else takeoff  # about 1,500 ft a minute
+
+
 def clock(ts, with_date=False):
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M" if with_date else "%H:%M")
 
@@ -122,6 +128,9 @@ def pick_moment(flight, when):
     track = flight["track"]
     first, last = track[0]["timestamp"], track[-1]["timestamp"]
     live = (flight.get("status") or {}).get("live")
+    if when and when.startswith("~"):  # from a button: the closest moment we have
+        exact = datetime.strptime(when, "~%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc).timestamp()
+        return min(max(exact, first), last)
     if not when:
         if live:
             return last
@@ -160,21 +169,6 @@ def landing_or_eta(flight):
     if (status.get("status") or {}).get("type") != "arrival":
         return None
     return (status.get("eventTime") or {}).get("utc")
-
-
-def airports_at(airports, moment):
-    """FR24 gives each airport's time zone as it is today. Use the one from back then (daylight saving)."""
-    fixed = {}
-    for key, airport in (airports or {}).items():
-        name = ((airport or {}).get("timezone") or {}).get("name")
-        try:
-            local = datetime.fromtimestamp(moment, ZoneInfo(name))
-        except Exception:  # unknown airport or zone: leave it as it came
-            fixed[key] = airport
-            continue
-        zone = {**airport["timezone"], "offset": int(local.utcoffset().total_seconds()), "abbr": local.strftime("%Z")}
-        fixed[key] = {**airport, "timezone": zone}
-    return fixed
 
 
 async def _fetch_airlines():
@@ -226,8 +220,8 @@ def card_inputs(flight, moment):
     details = {
         "identification": ident, "airline": flight.get("airline") or (
             None if flight.get("owner") else airline_from_callsign(ident.get("callsign"))), "owner": flight.get("owner"),
-        "airport": airports_at(flight.get("airport"), moment),
-        "time": {"real": {"departure": flight_span(flight)[0]}, "estimated": {"arrival": landing_or_eta(flight)}},
+        "airport": flight.get("airport"),
+        "time": {"real": {"departure": departure(flight)}, "estimated": {"arrival": landing_or_eta(flight)}},
         "aircraft": {"model": model, "hex": plane.get("modes"), "msn": plane.get("serialNo"),
                      "images": flight.get("aircraftImages") or {},
                      "age": None if years is None else f"{years} year{'' if years == 1 else 's'}",

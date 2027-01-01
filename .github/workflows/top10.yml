@@ -28,5 +28,6 @@ jobs:
         env:
           FR24_USERNAME:         ${{ secrets.FR24_USERNAME }}
           FR24_PASSWORD:         ${{ secrets.FR24_PASSWORD }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}  # for the card buttons
           DISCORD_WEBHOOK_TOP10: ${{ secrets.DISCORD_WEBHOOK_TOP10 }}
         run: python top10.py

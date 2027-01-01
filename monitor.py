@@ -21,7 +21,7 @@ from fr24.proto import parse_data
 from fr24.proto.v1_pb2 import FlightDetailsResponse
 
 from aircraft_names import get_aircraft_name
-from discord_utils import send_discord
+from discord_utils import card_button, send_discord
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per photo otherwise
@@ -655,7 +655,9 @@ def build_embed(flight, reason, image_cache=None, seen_aircraft=None):
 def send_flight(flight, reason, webhook_url, image_cache=None, seen_aircraft=None):
     embed   = build_embed(flight, reason, image_cache=image_cache, seen_aircraft=seen_aircraft)
     content = "@everyone 🚨 Rare aircraft detected!" if reason == "rare" else None
-    sent = send_discord(webhook_url, content=content, embed=embed)
+    flight_id = getattr(flight, "id", None)
+    sent = send_discord(webhook_url, content=content, embed=embed,
+                        buttons=[card_button(flight_id, time.time())] if flight_id else None)
     time.sleep(DISCORD_MESSAGE_DELAY)
     return sent
 

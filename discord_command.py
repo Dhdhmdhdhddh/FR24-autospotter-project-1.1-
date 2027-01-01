@@ -21,7 +21,7 @@ def reply(target, text, image=None):
 
 def run(command, flight_id, when):
     """(text, image path or None) for one command."""
-    flight = replay.fetch_flight(flight_id)
+    flight = replay.fetch_flight(flight_id, login=command == "cardmake")
     if command == "idcheck":
         return f"{replay.info_text(flight)}\nID: `{flight_id.lower()}`", None
     moment, _ = replay.make_card(flight, when, "card.png")

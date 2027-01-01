@@ -27,6 +27,7 @@ KNOWN = {"2d81a27": {
     "model": "Boeing 777-2H6ER",
     "scheduled": {"departure": 1394210100, "arrival": 1394231400},
     "estimated": {"arrival": 1394212800},  # 01:20 makes no sense, but it's what FR24 showed; no countdown to it
+    "zero_from": 1394212835,  # FR24 showed 0 ft for the last two positions, the recording says 35,000
     # the recording lacks these, so: (latitude, vertical speed, radar)
     "readings": [
         (2.93, 3072, "F-WMSA2"), (3.00, 3072, "F-WMSA2"), (3.08, 512, "F-WMSA2"), (3.16, 2560, "F-WMSA2"),
@@ -338,6 +339,8 @@ def make(position, details, point, track, moment, surroundings, only_card=False)
         images = [{"src": src, "copyright": photographer}]
         details["aircraft"]["model"] = {**details["aircraft"]["model"], "text": known["model"]}
         details["time"].update(scheduled=known["scheduled"], estimated=known["estimated"], countdown=False)
+        if point["timestamp"] >= known["zero_from"]:
+            position.altitude = 0
         nearest = min(known["readings"], key=lambda reading: abs(reading[0] - point["latitude"]))
         if abs(nearest[0] - point["latitude"]) < 0.1 or point["latitude"] > 5.6:  # nothing changed anymore after that
             _, climb, radar = nearest

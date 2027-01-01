@@ -84,7 +84,7 @@ def run(command, flight_id, when, say=print, view=None, photo=None, credit=None,
     if command == "idcheck":
         takeoff, landing = replay.flight_span(flight)
         button = ask_button(flight_id.lower(), (takeoff + landing) / 2 if landing else 0, takeoff, landing or 0)
-        return f"{replay.info_text(flight)}\nID: `{flight_id.lower()}`", None, [button]
+        return f"{replay.info_text(flight)}\nID: `{flight_id.lower()}` (flight number {int(flight_id, 16):,} on FR24)", None, [button]
     moment, _ = replay.make_card(flight, when, "card.png", only_card=view == "card", own_photo=own_photo)
     return f"`{flight_id.lower()}` at {replay.clock(moment, True)} UTC", "card.png", []
 

@@ -41,4 +41,4 @@ jobs:
           GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_WEBHOOK_SQUAWK: ${{ secrets.DISCORD_WEBHOOK_SQUAWK }}
-        run: python discord_command.py
+        run: exec python discord_command.py  # exec: so cancelling reaches Python itself

@@ -12,6 +12,7 @@ from card import font
 PIECES = Path(__file__).with_name("old_looks")
 SIZE = (2560, 1600)  # drawn at the size of the real screenshot
 MAP_TOP, MAP_BOTTOM = 112, 1504
+RED, YELLOW = (240, 84, 24), (255, 218, 33)  # the chosen plane, the others
 MIDDLE = 2169  # of the card
 GREY = (239, 239, 237)
 ZONES = {"Asia/Kuala_Lumpur": "MYT", "Asia/Singapore": "SGT", "Asia/Dubai": "GST"}  # newer lists only say "+08"
@@ -46,13 +47,14 @@ def shadow_text(picture, xy, text, face, anchor="ls", fill="white"):
     ImageDraw.Draw(picture).text(xy, text, font=face, fill=fill, anchor=anchor)
 
 
-def old_enough(images, moment):
-    """Only the photos that were already on JetPhotos at this moment. FR24 hands out today's photos, even for
-    old flights, but the address ends with the time of upload: .../70324_1394379298.jpg"""
+def pick_photo(images, moment):
+    """The newest photo that was already on JetPhotos at this moment, or else FR24's first one, or None.
+    FR24 hands out today's photos, even for old flights, but the address ends with the time of upload:
+    .../70324_1394379298.jpg"""
     def uploaded(image):
         found = re.search(r"_(\d{9,10})(?:_tb)?\.jpg", image.get("src") or "")
-        return int(found[1]) if found else None
-    return [i for i in images if uploaded(i) and uploaded(i) <= moment]
+        return int(found[1]) if found else moment + 1
+    return max((i for i in images if uploaded(i) <= moment), key=uploaded, default=images[0] if images else None)
 
 
 def draw_photo(out, photo, credit, site):
@@ -186,7 +188,7 @@ def draw_table(out, flight, details, climb, radar):
     cell(2220, 1287, "Squawk", flight.squawk or "N/A", right=2518)
 
 
-def draw_map(street_map, zoom, track, moment, details, spot, type_code):
+def draw_map(street_map, zoom, track, moment, details, spot, type_code, traffic=()):
     """The street map with the path so far, the planned line ahead, both airports and the plane."""
     picture = street_map.convert("RGB")
     k = 256 * 2 ** zoom / flight_map.WORLD
@@ -215,15 +217,18 @@ def draw_map(street_map, zoom, track, moment, details, spot, type_code):
     for end in ends:
         if end and -60 < end[0] < picture.width + 60 and -60 < end[1] < picture.height + 60:
             picture.paste(pin, (round(end[0] - 20 * grow), round(end[1] - 42 * grow)), pin)
-    plane = flight_map.plane_picture(flight_map.icon_for(type_code), heading, (240, 84, 24))
-    plane = plane.resize((round(84 * grow),) * 2, Image.LANCZOS)
-    picture.paste(plane, (round(here[0] - plane.width / 2), round(here[1] - plane.height / 2)), plane)
+    planes = [(*place(p["lat"], p["lon"]), p["icon"], p["heading"], YELLOW) for p in sorted(traffic, key=lambda p: -p["lat"])]
+    for x, y, icon, course, color in planes + [(*here, flight_map.icon_for(type_code), heading, RED)]:
+        if -60 < x < picture.width + 60 and -60 < y < picture.height + 60:
+            plane = flight_map.plane_picture(icon, course, color)
+            plane = plane.resize((round(84 * grow),) * 2, Image.LANCZOS)
+            picture.paste(plane, (round(x - plane.width / 2), round(y - plane.height / 2)), plane)
     return picture
 
 
-def render(flight, details, photo, credit, moment, track, street_map, zoom, spot, map_credit, climb=None, radar=None, site="JetPhotos"):
+def render(flight, details, photo, credit, moment, track, street_map, zoom, spot, map_credit, climb=None, radar=None, site="JetPhotos", traffic=()):
     out = Image.new("RGB", SIZE, "black")
-    out.paste(draw_map(street_map, zoom, track, moment, details, spot, flight.aircraft_code), (0, MAP_TOP))
+    out.paste(draw_map(street_map, zoom, track, moment, details, spot, flight.aircraft_code, traffic), (0, MAP_TOP))
     logo = Image.open(Path(__file__).with_name("google_logo.png"))
     logo = logo.resize((round(logo.width * 1.28), round(logo.height * 1.28)), Image.LANCZOS)
     out.paste(logo, (14, 1448), logo)

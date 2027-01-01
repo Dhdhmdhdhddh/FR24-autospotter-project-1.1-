@@ -32,6 +32,7 @@ NO_PHOTO = Path(__file__).with_name("no_photo.png")  # the app's "Aircraft photo
 NOTIFICATION_ICONS = Path(__file__).with_name("notification_icons")  # the catalog: drop in a 33x28 PNG to add one
 MAP_LOGO = Path(__file__).with_name("fr24_logo.png")  # radar icon + wordmark, over the map
 GREY, WHITE, LABEL, DARK, YELLOW = "#ececec", "#ffffff", "#666666", "#333333", "#f5b81c"
+RED = "#de5656"  # the diverting bar
 DELAY_COLORS = {"green": "#6cc878", "yellow": YELLOW, "red": "#e95c0c"}  # the dot by the arrival time
 
 # registration prefix -> (country, ISO code). Longest matching prefix wins.
@@ -388,6 +389,44 @@ def draw_times(g, y, labels, values, dot=None):
             g.ellipse([left, y + 22, left + 13, y + 35], fill=dot)
 
 
+def diverting_arrow():
+    """The red arrow bending away from the grey one, 80 x 80, traced from the app."""
+    big = Image.new("RGBA", (640, 640), (0, 0, 0, 0))
+    g = ImageDraw.Draw(big)
+    for left, right in ((297, 323), (335, 358), (370, 440)):
+        g.rectangle([left, 213, right, 266], fill="#a3a29f")
+    g.polygon([(435, 163), (516, 240), (435, 316)], fill="#a3a29f")
+    curve = [(135, 240)]
+    for i in range(41):
+        k = i / 40
+        curve.append(tuple((1 - k) ** 3 * a + 3 * (1 - k) ** 2 * k * b + 3 * (1 - k) * k ** 2 * c + k ** 3 * d
+                           for a, b, c, d in ((200, 290, 270, 370), (240, 240, 430, 430))))
+    g.line(curve + [(440, 430)], fill=RED, width=54, joint="curve")
+    g.polygon([(435, 353), (516, 430), (435, 506)], fill=RED)
+    return big.resize((80, 80), Image.LANCZOS)
+
+
+def diverting_bar(airport):
+    """The red bar under the route that names the new airport."""
+    k = 4  # drawn large then shrunk for smooth edges
+    bar = Image.new("RGB", (W * k, 56 * k), WHITE)
+    g = ImageDraw.Draw(bar)
+    g.rounded_rectangle([0, 3 * k, W * k - 1, 56 * k - 1], 6 * k, fill=RED)
+    city = ((airport.get("position") or {}).get("region") or {}).get("city") or airport.get("name") or "Unknown"
+    iata = (airport.get("code") or {}).get("iata")
+    label = f"DIVERTING TO — {city}".upper() + (f" ({iata})" if iata else "")
+    size = 20
+    while size > 14 and g.textlength(label, font(size * k, True)) > (W - 90) * k:
+        size -= 0.5
+    face = font(size * k, True)
+    left = (W * k - g.textlength(label, face) - 42 * k) / 2
+    g.ellipse([left, 14 * k, left + 31 * k, 45 * k], outline=WHITE, width=2 * k)
+    g.line([(left + 15.5 * k, 21 * k), (left + 15.5 * k, 32 * k)], fill=WHITE, width=round(2.4 * k))
+    g.ellipse([left + 14 * k, 35.5 * k, left + 17 * k, 38.5 * k], fill=WHITE)
+    g.text((left + 42 * k, 30 * k), label, font=face, fill=WHITE, anchor="lm")
+    return bar.resize((W, 56), Image.LANCZOS)
+
+
 def hours_minutes(seconds):
     hours, minutes = divmod(max(0, int(seconds)) // 60, 60)
     return f"{hours:02}:{minutes:02}"
@@ -427,11 +466,13 @@ def schedule_block(times, number, moment):
     return block
 
 
-def assemble(card, header, flight, has_photo, schedule=None):
-    """Stack header, photo area, details, 'Recent flights' bar and altitude."""
+def assemble(card, header, flight, has_photo, schedule=None, diverted_to=None):
+    """Stack header, photo area, route, red bar if it diverts, details, 'Recent flights' bar and altitude."""
     photo_part = card.crop((0, 140, W, 467)) if has_photo else Image.open(NO_PHOTO).convert("RGB")
-    middle = [card.crop((0, 467, W, 619)), schedule, card.crop((0, 681, W, 930))] if schedule else [
-        card.crop((0, 467, W, 930))]
+    middle = [card.crop((0, 467, W, 619))]
+    if diverted_to:
+        middle.append(diverting_bar(diverted_to))
+    middle += [schedule, card.crop((0, 681, W, 930))] if schedule else [card.crop((0, 619, W, 930))]
     parts = [header, photo_part, *middle,
              recent_flights_bar(flight.registration or "N/A"), card.crop((0, 930, W, H))]
     out = Image.new("RGB", (W, sum(p.height for p in parts)), GREY)
@@ -668,20 +709,25 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
     g.line([(bx + 20, by + 2), (bx + 32, by + 2), (bx + 32, by + 14)], fill=WHITE, width=3)
 
     # route
+    diverted_to = airport.get("diverted_to")
     for cx, key in ((145, "origin"), (437, "destination")):
         a = airport.get(key) or {}
         iata = (a.get("code") or {}).get("iata") or "N/A"
         city = ((a.get("position") or {}).get("region") or {}).get("city") or "Not available"
         tz = a.get("timezone") or {}
-        text(cx, 474, iata, 74, anchor="ma")
-        text(cx, 555, city.upper(), 23, anchor="ma", max_width=270)
+        color = "#999999" if diverted_to and key == "destination" else DARK  # it isn't going there anymore
+        text(cx, 474, iata, 74, color, anchor="ma")
+        text(cx, 555, city.upper(), 23, color, anchor="ma", max_width=270)
         leg_time = (times.get("real") or {}).get("departure") if key == "origin" else \
             (times.get("estimated") or {}).get("arrival")
         if tz.get("offset") is not None or leg_time:
             text(cx, 587, timezone_label(tablet_zone(leg_time or moment or time.time())), 18, "#999999", anchor="ma", medium=True)
     g.line([290, 467, 290, 620], fill=WHITE, width=4)
     g.ellipse([254, 481, 326, 553], fill=WHITE)
-    paste(plane_icon(52, fill=YELLOW), 264, 491)
+    if diverted_to:
+        paste(diverting_arrow(), 250, 477)
+    else:
+        paste(plane_icon(52, fill=YELLOW), 264, 491)
 
     # times
     planned = times.get("scheduled") or {}
@@ -719,7 +765,7 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
     paste(altitude_icon(), 0, 943)
     pair(118, 948, "BAROMETRIC ALTITUDE", f"{flight.altitude:,} ft", 220)
     pair(350, 948, "VERTICAL SPEED", f"{flight.vertical_speed:+,} fpm" if flight.vertical_speed else "0 fpm", 215)
-    out = assemble(im, header, flight, photo is not None, schedule)
+    out = assemble(im, header, flight, photo is not None, schedule, diverted_to)
     if top10:
         out = add_top10_strip(out, *top10, start=header_h)
     return add_tablet_bars(add_map_area(out, map_picture), moment or time.time())

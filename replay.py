@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import requests
 
+import blue_card
 import card
 import flight_map
 
@@ -65,7 +66,10 @@ async def _fetch_timetable(http, flight_id, response):
             for row in rows:
                 if row["identification"].get("id") == flight_id:
                     return {"scheduled": row["time"].get("scheduled") or {},
-                            "delay_color": (row.get("status") or {}).get("icon")}
+                            "delay_color": (row.get("status") or {}).get("icon"),
+                            "departure": (row["time"].get("real") or {}).get("departure"),
+                            "arrival": (row["time"].get("real") or {}).get("arrival")
+                            or (row["time"].get("estimated") or {}).get("arrival")}
             if now - last > 7 * 86400:
                 break
     except Exception as e:  # the card still works without, like a flight with no timetable
@@ -80,11 +84,24 @@ def distance(a, b):
     return 2 * 3440.065 * math.asin(min(1, math.sqrt(h)))
 
 
+def diverted_to(flight):
+    """The airport this flight goes to instead of its destination, or None."""
+    status = ((flight.get("status") or {}).get("generic") or {}).get("status") or {}
+    airports = flight.get("airport") or {}
+    real, planned = airports.get("real") or {}, airports.get("destination") or {}
+    if (status.get("diverted") or status.get("text") == "diverted") and real.get("code") and real["code"] != planned.get("code"):
+        return real
+
+
 def distances(flight, point):
-    """(from the departure airport, to the arrival airport), or None if an airport is unknown."""
+    """(from the departure airport, to the arrival airport), or None if an airport is unknown.
+    A diverted flight counts to the airport it's really going to."""
     here, result = (point["latitude"], point["longitude"]), []
     for which in ("origin", "destination"):
-        place = ((flight.get("airport") or {}).get(which) or {}).get("position") or {}
+        airport = (flight.get("airport") or {}).get(which) or {}
+        if which == "destination":
+            airport = diverted_to(flight) or airport
+        place = airport.get("position") or {}
         if place.get("latitude") is None or place.get("longitude") is None:
             return None
         result.append(distance((place["latitude"], place["longitude"]), here))
@@ -267,8 +284,8 @@ def card_inputs(flight, moment):
     details = {
         "identification": ident, "airline": flight.get("airline") or (
             None if flight.get("owner") else airline_from_callsign(ident.get("callsign"))), "owner": flight.get("owner"),
-        "airport": flight.get("airport"),
-        "time": {"real": {"departure": departure(flight)}, "estimated": {"arrival": landing_or_eta(flight)},
+        "airport": {**(flight.get("airport") or {}), "diverted_to": diverted_to(flight)},
+        "time": {"real": {"departure": (flight.get("timetable") or {}).get("departure") or departure(flight)}, "estimated": {"arrival": landing_or_eta(flight) or (flight.get("timetable") or {}).get("arrival")},
                  **(flight.get("timetable") or {}), "distances": distances(flight, point)},
         "aircraft": {"model": model, "hex": plane.get("modes"), "msn": plane.get("serialNo"),
                      "images": flight.get("aircraftImages") or {},
@@ -344,6 +361,10 @@ def info_text(flight):
 def make_card(flight, when, path):
     moment = pick_moment(flight, when)
     position, details = card_inputs(flight, moment)
+    if moment < blue_card.UNTIL:
+        blue_card.make(position, details, point_at(flight["track"], moment), flight["track"], moment,
+                       lambda edges: asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"]))).save(path)
+        return moment, None
     photo, credit = card.fetch_photo(details)
     unnamed = not position.callsign
     top10 = top10_at(position.id, moment, details["aircraft"]["model"].get("text") if unnamed else None,

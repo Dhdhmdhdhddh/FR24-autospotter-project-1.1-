@@ -16,7 +16,6 @@ WIDTH, HEIGHT = 1419, 1250  # the map area on the card
 PLANE_X, PLANE_Y = 419, 622  # the app keeps the plane mid-screen, which is left of centre in the map area
 ZOOM = 9.737  # measured from the app: this much of the world fits on the screen
 WORLD = 256 * 2 ** ZOOM  # card pixels around the whole world
-TILE_ZOOM = 9  # Google's tiles come in whole zoom levels; double-size ones get shrunk to fit
 GOOGLE = "https://tile.googleapis.com"
 GOOGLE_LOGO = Path(__file__).with_name("google_logo.png")
 PLANE_ICONS = Path(__file__).with_name("plane_icons")  # shapes from FR24's own icon sheet, nose up
@@ -86,32 +85,35 @@ def google_get(http, path, key, **params):
     return r
 
 
-def google_map(lat, lon):
-    """(satellite map with the plane's position at PLANE_X, PLANE_Y, copyright line), or None."""
+def google_map(lat, lon, size=(WIDTH, HEIGHT), spot=(PLANE_X, PLANE_Y), zoom=ZOOM, **look):
+    """(map with this position at this spot, copyright line), or None. Satellite, unless look says otherwise."""
     key = os.environ.get("GOOGLE_MAPS_KEY", "").strip()
     if not key:
         print("No Google map: GOOGLE_MAPS_KEY isn't set")
         return None
-    left, top = to_world(lat, lon)
-    left, top = left - PLANE_X, top - PLANE_Y
-    count = 2 ** TILE_ZOOM
-    size = WORLD / count  # card pixels per tile
-    columns = range(math.floor(left / size), math.floor((left + WIDTH) / size) + 1)
-    rows = range(max(math.floor(top / size), 0), min(math.floor((top + HEIGHT) / size), count - 1) + 1)
+    scale = 2 ** (zoom - ZOOM)
+    left, top = (place * scale - middle for place, middle in zip(to_world(lat, lon), spot))
+    width, height = size
+    tile_zoom = math.floor(zoom)  # Google's tiles come in whole zoom levels; double-size ones get shrunk to fit
+    count = 2 ** tile_zoom
+    size = WORLD * scale / count  # card pixels per tile
+    columns = range(math.floor(left / size), math.floor((left + width) / size) + 1)
+    rows = range(max(math.floor(top / size), 0), min(math.floor((top + height) / size), count - 1) + 1)
+    look = look or {"mapType": "satellite", "layerTypes": ["layerRoadmap"]}
     try:
         with requests.Session() as http, ThreadPoolExecutor(8) as pool:
-            session = google_get(http, "/v1/createSession", key, mapType="satellite", layerTypes=["layerRoadmap"],
-                                 language="en-US", region="US", scale="scaleFactor2x", highDpi=True).json()["session"]
+            session = google_get(http, "/v1/createSession", key, **look, language="en-US", region="US",
+                                 scale="scaleFactor2x", highDpi=True).json()["session"]
 
             def tile(spot):
                 column, row = spot
-                r = google_get(http, f"/v1/2dtiles/{TILE_ZOOM}/{column % count}/{row}", key, session=session)
+                r = google_get(http, f"/v1/2dtiles/{tile_zoom}/{column % count}/{row}", key, session=session)
                 return spot, Image.open(io.BytesIO(r.content)).convert("RGB")
 
             tiles = dict(pool.map(tile, [(c, r) for c in columns for r in rows]))
-            north, west = to_lat_lon(left, top)
-            south, east = to_lat_lon(left + WIDTH, top + HEIGHT)
-            credit = google_get(http, "/tile/v1/viewport", key, session=session, zoom=TILE_ZOOM, north=north,
+            north, west = to_lat_lon(left / scale, top / scale)
+            south, east = to_lat_lon((left + width) / scale, (top + height) / scale)
+            credit = google_get(http, "/tile/v1/viewport", key, session=session, zoom=tile_zoom, north=north,
                                 south=south, east=east, west=west).json().get("copyright") or "Map data ©Google"
     except (RuntimeError, KeyError, ValueError, OSError) as e:
         print(f"Google map failed: {e}")
@@ -122,9 +124,9 @@ def google_map(lat, lon):
         sheet.paste(picture, ((column - columns[0]) * side, (row - rows[0]) * side))
     k = side / size  # tile pixels per card pixel
     x, y = (left - columns[0] * size) * k, (top - rows[0] * size) * k
-    view = sheet.transform((round(WIDTH * k), round(HEIGHT * k)), Image.AFFINE, (1, 0, x, 0, 1, y), Image.BICUBIC)
+    view = sheet.transform((round(width * k), round(height * k)), Image.AFFINE, (1, 0, x, 0, 1, y), Image.BICUBIC)
     print(f"Google map: {len(tiles)} tiles")
-    return view.resize((WIDTH, HEIGHT), Image.LANCZOS), credit
+    return view.resize((width, height), Image.LANCZOS), credit
 
 
 def add_credit(picture, credit):

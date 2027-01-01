@@ -157,11 +157,15 @@ async def hunt(name, moment):
     started = time.monotonic()
     async with FR24() as fr24:
         http, line_up = fr24.http, asyncio.Semaphore(3)
+        waits = iter((30, 60))  # seconds to pause when FR24 says "too many requests", then we give up
+        rest_until = 0
         names = await other_names(http.client, name)
 
         async def look(number):
             """(ID, flight or None)"""
+            nonlocal rest_until
             async with line_up:
+                await asyncio.sleep(max(0, rest_until - time.monotonic()))
                 try:
                     response = await playback(http.client, PlaybackParams(flight_id=f"{number:x}"),
                                               http.json_headers, http.auth)
@@ -170,8 +174,19 @@ async def hunt(name, moment):
                     await asyncio.sleep(3)
                     return number, None
                 await asyncio.sleep(0.25)
+                if response.status_code == 429 and time.monotonic() >= rest_until:
+                    wait = next(waits, None)
+                    if wait:
+                        asked = response.headers.get("retry-after", "")
+                        wait = max(wait, int(asked) if asked.isdigit() else 0)
+                        print(f"Hunt: FR24 said too many requests, waiting {wait} s")
+                        rest_until = time.monotonic() + wait
+            if response.status_code == 429 and time.monotonic() < rest_until:
+                return await look(number)
             if response.status_code in (402, 403, 429):
-                raise UserError("FR24 asked me to slow down, so I stopped looking. Try again later.")
+                print(f"Hunt: FR24 refused, code {response.status_code}, after {time.monotonic() - started:.0f} s")
+                raise UserError("FR24 is turning away the computer I'm running on, so I stopped. "
+                                "Try again in a bit, you usually get a different one.")
             try:
                 flight = response.json()["result"]["response"]["data"]["flight"]
             except (ValueError, KeyError, TypeError):

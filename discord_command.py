@@ -6,6 +6,7 @@ import time
 
 import requests
 
+import findflight
 import replay
 from discord_utils import button_rows, card_button, send_discord
 
@@ -23,6 +24,9 @@ def reply(target, text, image=None, buttons=()):
 
 def run(command, flight_id, when):
     """(text, image path or None, buttons) for one command."""
+    if command == "findflight":  # here flight_id is a flight number, and when a date with maybe a time
+        text, buttons = findflight.find(flight_id, when)
+        return text, None, buttons
     flight = replay.fetch_flight(flight_id, login=command == "cardmake")
     if command == "idcheck":
         takeoff, landing = replay.flight_span(flight)

@@ -1,13 +1,13 @@
 name: FR24 Discord Command
 
-# Woken up by the Cloudflare listener (worker/worker.js) when someone uses /idcheck or /cardmake,
+# Woken up by the Cloudflare listener (worker/worker.js) when someone uses a command or a button,
 # and by squawk.py for emergency cards.
 on:
   workflow_dispatch:
     inputs:
-      command: {description: "idcheck, cardmake or emergencycard", required: true}
-      flight_id: {description: "FR24 flight ID", required: true}
-      time: {description: "UTC time, like 07:30", required: false}
+      command: {description: "idcheck, cardmake, findflight or emergencycard", required: true}
+      flight_id: {description: "FR24 flight ID, or flight number for findflight", required: true}
+      time: {description: "UTC time like 07:30, or a date for findflight", required: false}
       reply_to: {description: "Where to send the answer (idcheck and cardmake)", required: false}
       note: {description: "Text above the card (emergencycard)", required: false}
       top10: {description: "rank/viewers, like 3/4801 (emergencycard)", required: false}
@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install fonts and flags
-        if: inputs.command != 'idcheck'
+        if: inputs.command == 'cardmake' || inputs.command == 'emergencycard'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-roboto fonts-liberation iso-flags-svg librsvg2-bin

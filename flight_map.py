@@ -58,7 +58,7 @@ def position_at(track, moment):
 
 def google_picture(lat, lon):
     """Satellite picture with the plane's position at PLANE_X, PLANE_Y. None if it can't be had."""
-    key = os.environ.get("GOOGLE_MAPS_KEY")
+    key = os.environ.get("GOOGLE_MAPS_KEY", "").strip()
     if not key:
         print("No Google map: GOOGLE_MAPS_KEY isn't set")
         return None
@@ -74,6 +74,8 @@ def google_picture(lat, lon):
     if not r.ok or not r.headers.get("content-type", "").startswith("image/") or "X-Staticmap-API-Warning" in r.headers:
         print(f"Google map failed: {r.status_code} {'' if r.ok else r.text[:200].replace(key, '***')}")
         if not r.ok:
+            if not (key.startswith("AIza") and len(key) == 39):
+                print("The key doesn't have the usual shape: AIza..., 39 characters")
             return None
     print(f"Google map: {len(r.content) // 1024} KB")
     return Image.open(io.BytesIO(r.content)).convert("RGB").resize((WIDTH, HEIGHT), Image.LANCZOS)

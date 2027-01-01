@@ -383,8 +383,7 @@ def make_card(flight, when, path, top10="look up", only_card=False):
     if not only_card:
         edges = flight_map.view_edges(*flight_map.position_at(flight["track"], moment)[:2], margin=300)
         traffic, airports = asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"]))
-        map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code, position.id, traffic, airports,
-                                          position.callsign if details["squawk"] in card.EMERGENCY_SQUAWKS else None)
+        map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code, position.id, traffic, airports)
     card.render_card(position, details, photo, credit, top10, moment, map_picture, only_card).save(path)
     return moment, top10
 

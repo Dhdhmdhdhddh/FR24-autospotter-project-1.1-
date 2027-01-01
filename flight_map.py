@@ -209,11 +209,10 @@ def view_edges(lat, lon, margin=0):
     return south, north, west, east
 
 
-def draw_map(track, moment, type_code, flight_id=None, traffic=(), airports=(), red_tag=None):
+def draw_map(track, moment, type_code, flight_id=None, traffic=(), airports=()):
     """The finished map area, on plain grey if there is no Google picture.
 
     traffic: FR24's list of planes around here at this moment, this one included.
-    red_tag: the callsign of a plane in an emergency, which the app puts next to it.
     """
     lat, lon, heading, feet = position_at(track, moment)
     icon = icon_for(type_code)
@@ -259,14 +258,6 @@ def draw_map(track, moment, type_code, flight_id=None, traffic=(), airports=(), 
         if p["id"] != flight_id and -50 < x < WIDTH + 50 and -50 < y < HEIGHT + 50:
             stamp(plane_picture(p["icon"], p["heading"], YELLOW), x, y)
     stamp(plane_picture(icon, heading, ORANGE), PLANE_X, PLANE_Y)
-    if red_tag:
-        k, face = 4, font(20 * 4)  # drawn large then shrunk for smooth edges
-        tag = Image.new("RGBA", (round(face.getlength(red_tag)) + 12 * k, 27 * k), (0, 0, 0, 0))
-        g = ImageDraw.Draw(tag)
-        g.rounded_rectangle([0, 0, tag.width - 1, tag.height - 1], 7 * k, fill="#eb0000")
-        g.text((tag.width / 2, tag.height / 2), red_tag, font=face, fill="white", anchor="mm")
-        tag = tag.resize((tag.width // k, 27), Image.LANCZOS)
-        picture.paste(tag, (PLANE_X + 24, PLANE_Y - 13), tag)
     if credit:
         add_credit(picture, credit)
     return picture

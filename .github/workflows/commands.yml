@@ -21,6 +21,9 @@ jobs:
     timeout-minutes: 14  # Discord takes answers for 15; only hunting for an old flight is this slow
     steps:
       - uses: actions/checkout@v4
+      - name: Show a Cancel button
+        if: inputs.command != 'emergencycard'
+        run: python3 working.py
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

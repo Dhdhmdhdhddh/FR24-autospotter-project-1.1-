@@ -4,8 +4,13 @@
 
 const PUBLIC_KEY = "84b7ff746b10c12d0cab1483f937825c317e67b2fd3f99eb2ec183c53be9268a"; // the bot's, not a secret
 const REPO = "Dhdhmdhdhddh/FR24-autospotter-project-1.1-";
-const BRANCH = "test"; // whose code makes the cards
-const COMMANDS = ["idcheck", "cardmake"];
+// Discord command -> what to run, and which branch's code to run it with
+const COMMANDS = new Map([
+  ["idcheck", { run: "idcheck", branch: "main" }],
+  ["cardmake", { run: "cardmake", branch: "main" }],
+  ["testidcheck", { run: "idcheck", branch: "test" }],
+  ["testcardmake", { run: "cardmake", branch: "test" }],
+]);
 
 const hexToBytes = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
 const answer = (data) => Response.json(data);
@@ -20,6 +25,7 @@ async function isFromDiscord(request, body, publicKey) {
 }
 
 async function wakeGitHub(interaction, options, env) {
+  const { run, branch } = COMMANDS.get(interaction.data.name);
   const response = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/commands.yml/dispatches`, {
     method: "POST",
     headers: {
@@ -28,9 +34,9 @@ async function wakeGitHub(interaction, options, env) {
       "User-Agent": "fr24-autospotter",
     },
     body: JSON.stringify({
-      ref: BRANCH,
+      ref: branch,
       inputs: {
-        command: interaction.data.name,
+        command: run,
         flight_id: options.id ?? "",
         time: options.time ?? "",
         reply_to: `${interaction.application_id}/${interaction.token}`,
@@ -48,14 +54,14 @@ async function wakeGitHub(interaction, options, env) {
 
 export default {
   async fetch(request, env, ctx) {
-    if (request.method !== "POST") return new Response("FR24 autospotter is listening.");
+    if (request.method !== "POST") return new Response(`FR24 autospotter is listening for ${COMMANDS.size} commands.`);
     const body = await request.text();
     if (!(await isFromDiscord(request, body, env.DISCORD_PUBLIC_KEY ?? PUBLIC_KEY))) {
       return new Response("Not from Discord", { status: 401 });
     }
     const interaction = JSON.parse(body);
     if (interaction.type === 1) return answer({ type: 1 }); // Discord checking that we're here
-    if (interaction.type !== 2 || !COMMANDS.includes(interaction.data.name)) return whisper("I don't know that command.");
+    if (interaction.type !== 2 || !COMMANDS.has(interaction.data.name)) return whisper("I don't know that command.");
 
     const options = Object.fromEntries((interaction.data.options ?? []).map((o) => [o.name, String(o.value).trim()]));
     if (!/^[0-9a-f]{6,9}$/i.test(options.id ?? "")) {

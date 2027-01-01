@@ -1,6 +1,7 @@
-"""The map side of the card: Google satellite map, flight path and plane."""
+"""The map side of the card: Google satellite map, flight path, airports, nearby planes and the plane itself."""
 import colorsys
 import io
+import json
 import math
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +19,13 @@ WORLD = 256 * 2 ** ZOOM  # card pixels around the whole world
 TILE_ZOOM = 9  # Google's tiles come in whole zoom levels; double-size ones get shrunk to fit
 GOOGLE = "https://tile.googleapis.com"
 GOOGLE_LOGO = Path(__file__).with_name("google_logo.png")
+PLANE_ICONS = Path(__file__).with_name("plane_icons")  # shapes from FR24's own icon sheet, nose up
+ICON_SCALE = 0.37  # sheet pixels -> card pixels, measured from the app
+# FR24 icon names without a shape of their own on the sheet -> the closest one
+SAME_ICON = {"B738": "A320", "B736": "A320", "A346": "A343", "C303": "C206", "SI2": "ASW20"}
+UPRIGHT = {"BALL", "SLEI"}  # these don't turn with their heading
+ORANGE, YELLOW = (250, 91, 15), (247, 205, 35)  # the chosen plane, the others
+PIN_BLUE = (48, 127, 186)
 
 # height in feet -> hue, measured from the app at 9,275 ft and 24,000 ft, filled in between
 HUES = [(0, 55), (1000, 62), (3300, 100), (6500, 150), (9275, 168), (13000, 186), (16500, 205), (20000, 222),
@@ -128,53 +136,83 @@ def add_credit(picture, credit):
     picture.paste(layer, (0, 0), layer)
 
 
-QUADS = {"K35R", "K35E", "C135", "R135", "E3TF", "E3CF", "E6", "B703", "B52", "A124", "A225", "A342", "A343", "A345", "A346",
-         "A388", "B741", "B742", "B743", "B744", "B748", "B74S", "BLCF", "C17", "C5M", "IL62", "IL76", "IL86", "IL96", "DC8",
-         "DC85", "DC86", "DC87", "B461", "B462", "B463", "RJ85", "RJ1H", "C130", "C30J", "A400", "P3", "L188", "DC6", "DC4",
-         "AN12", "VC25", "CONI"}
-SMALL = {"C150", "C152", "C162", "C172", "C72R", "C177", "C180", "C182", "C185", "C206", "C208", "C210", "BE33", "BE35",
-         "BE36", "P28A", "P28R", "P28B", "P32R", "PA32", "PA46", "P46T", "SR20", "SR22", "S22T", "DA40", "DV20", "M20P", "M20T",
-         "RV7", "RV8", "RV10", "PC12", "TBM7", "TBM8", "TBM9", "AT3P", "AT8T", "PA18", "DHC2", "AN2"}
+def icon_for(type_code):
+    """Which FR24 icon a plane type uses, learned from live traffic."""
+    for icon, types in json.loads((PLANE_ICONS / "types.json").read_text()).items():
+        if type_code in types.split():
+            return icon
+    return "A320"
 
 
-def plane_picture(type_code, heading):
-    """Orange plane from above, pointing along its heading."""
-    size, big = 72, 72 * 8
-    shape = Image.new("L", (big, big))
-    d = ImageDraw.Draw(shape)
-    c = big / 2
-    small = type_code in SMALL
-    unit = big / 72 * (15 if small else 24)  # half the plane's length
+def plane_picture(icon, heading, color):
+    """A plane icon pointing along its heading, with FR24's dark edge and soft shadow."""
+    name = SAME_ICON.get(icon, icon)
+    if not (PLANE_ICONS / f"{name}.png").exists():
+        name = "A320"
+    size, sharp = 84, 4  # drawn large then shrunk for smooth edges
 
-    def draw(points):  # one side; mirrored for the other
-        for side in (1, -1):
-            d.polygon([(c + side * x * unit, c + y * unit) for x, y in points], fill=255)
+    def turned(file):
+        shape = Image.open(PLANE_ICONS / file)
+        k = ICON_SCALE * sharp
+        shape = shape.resize((round(shape.width * k), round(shape.height * k)), Image.LANCZOS)
+        canvas = Image.new("L", (size * sharp, size * sharp))
+        canvas.paste(shape, ((canvas.width - shape.width) // 2, (canvas.height - shape.height) // 2))
+        return canvas if name in UPRIGHT else canvas.rotate(-heading, Image.BICUBIC)
 
-    if small:
-        draw([(0, -0.85), (0.12, -0.8), (0.14, -0.2), (0.06, 0.9), (0, 0.9)])
-        draw([(0, -0.5), (1.1, -0.5), (1.1, -0.1), (0, -0.1)])
-        draw([(0, 0.55), (0.45, 0.55), (0.45, 0.88), (0, 0.88)])
-    else:
-        draw([(0, -1), (0.06, -0.95), (0.1, -0.8), (0.1, 0.5), (0.04, 1), (0, 1)])
-        draw([(0.05, -0.34), (0.95, 0.32), (0.95, 0.42), (0.05, 0.12)])
-        draw([(0.03, 0.66), (0.4, 0.88), (0.4, 1), (0.03, 0.92)])
-        for x, y in ((0.32, -0.3), (0.62, -0.06)) if type_code in QUADS else ((0.34, -0.3),):
-            draw([(x - 0.045, y), (x + 0.045, y), (x + 0.045, y + 0.3), (x - 0.045, y + 0.3)])
-    shape = shape.rotate(-heading, Image.BICUBIC)
-    edge = shape.filter(ImageFilter.MaxFilter(11)).resize((size, size), Image.LANCZOS)
+    shape = turned(f"{name}.png")
+    edge = shape.filter(ImageFilter.MaxFilter(2 * sharp - 1)).resize((size, size), Image.LANCZOS)
     shape = shape.resize((size, size), Image.LANCZOS)
     shadow = Image.new("L", (size, size))
     shadow.paste(edge.point(lambda v: v // 2), (1, 2))
     out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     out.putalpha(shadow.filter(ImageFilter.GaussianBlur(1.5)))
-    out.alpha_composite(Image.merge("RGBA", [Image.new("L", (size, size), v) for v in (45, 20, 5)] + [edge]))
-    out.paste((250, 91, 15), (0, 0), shape)
+    if name == "EC":  # see-through rotor blades
+        rotor = Image.new("RGBA", (size, size), (225, 220, 200, 0))
+        rotor.putalpha(turned("EC_rotor.png").resize((size, size), Image.LANCZOS).point(lambda v: v * 2 // 3))
+        out.alpha_composite(rotor)
+    dark = Image.new("RGBA", (size, size), tuple(c // 6 for c in color) + (0,))
+    dark.putalpha(edge)
+    out.alpha_composite(dark)
+    out.paste(color, (0, 0), shape)
     return out
 
 
-def draw_map(track, moment, type_code):
-    """The finished map area, or the path on plain grey if there is no Google picture."""
+def pin_picture():
+    """FR24's blue airport pin. Its tip is at (20, 42)."""
+    k = 8
+    shadow = Image.new("RGBA", (48 * k, 48 * k), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).ellipse([20 * k, 30 * k, 41 * k, 41 * k], fill=(70, 75, 80, 130))
+    pin = Image.new("RGBA", shadow.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(pin)
+    for radius, tip, color in ((15, 42, "white"), (12.8, 38.8, PIN_BLUE)):
+        y = 18  # middle of the round part; the sides run from there to the tip, just touching the circle
+        side = math.acos(radius / (tip - y))
+        dx, dy = radius * math.sin(side), radius * math.cos(side)
+        d.ellipse([(20 - radius) * k, (y - radius) * k, (20 + radius) * k, (y + radius) * k], fill=color)
+        d.polygon([((20 - dx) * k, (y + dy) * k), ((20 + dx) * k, (y + dy) * k), (20 * k, tip * k)], fill=color)
+    d.ellipse([(20 - 6.7) * k, (18 - 6.7) * k, (20 + 6.7) * k, (18 + 6.7) * k], fill="white")
+    shadow.alpha_composite(pin)
+    return shadow.convert("RGBa").resize((48, 48), Image.LANCZOS).convert("RGBA")
+
+
+def view_edges(lat, lon, margin=0):
+    """(south, north, west, east) of the map area with the plane at this position."""
+    x, y = to_world(lat, lon)
+    north, west = to_lat_lon(x - PLANE_X - margin, y - PLANE_Y - margin)
+    south, east = to_lat_lon(x - PLANE_X + WIDTH + margin, y - PLANE_Y + HEIGHT + margin)
+    return south, north, west, east
+
+
+def draw_map(track, moment, type_code, flight_id=None, traffic=(), airports=()):
+    """The finished map area, on plain grey if there is no Google picture.
+
+    traffic: FR24's list of planes around here at this moment, this one included.
+    """
     lat, lon, heading, feet = position_at(track, moment)
+    icon = icon_for(type_code)
+    for p in traffic:
+        if p["id"] == flight_id:  # FR24's own position beats our guess between recorded points
+            lat, lon, heading, icon = p["lat"], p["lon"], p["heading"], p["icon"]
     picture, credit = google_map(lat, lon) or (Image.new("RGB", (WIDTH, HEIGHT), "#808080"), None)
     home_x, home_y = to_world(lat, lon)
 
@@ -197,8 +235,20 @@ def draw_map(track, moment, type_code):
         d.ellipse([x2 * sharp - r, y2 * sharp - r, x2 * sharp + r, y2 * sharp + r], fill=color)
     path = path.convert("RGBa").resize((WIDTH, HEIGHT), Image.LANCZOS).convert("RGBA")
     picture.paste(path, (0, 0), path)
-    plane = plane_picture(type_code, heading)
-    picture.paste(plane, (PLANE_X - plane.width // 2, PLANE_Y - plane.height // 2), plane)
+
+    def stamp(stamp_picture, x, y, tip=None):
+        ax, ay = tip or (stamp_picture.width / 2, stamp_picture.height / 2)
+        if -50 < x < WIDTH + 50 and -50 < y < HEIGHT + 50:
+            picture.paste(stamp_picture, (round(x - ax), round(y - ay)), stamp_picture)
+
+    pin = pin_picture()
+    for airport in sorted(airports, key=lambda a: -a["lat"]):
+        stamp(pin, *place(airport["lat"], airport["lon"]), tip=(20, 42))
+    for p in sorted(traffic, key=lambda p: -p["lat"]):
+        x, y = place(p["lat"], p["lon"])
+        if p["id"] != flight_id and -50 < x < WIDTH + 50 and -50 < y < HEIGHT + 50:
+            stamp(plane_picture(p["icon"], p["heading"], YELLOW), x, y)
+    stamp(plane_picture(icon, heading, ORANGE), PLANE_X, PLANE_Y)
     if credit:
         add_credit(picture, credit)
     return picture

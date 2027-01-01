@@ -41,14 +41,45 @@ async def _fetch(flight_id):
                 if attempt == 0:
                     await asyncio.sleep(8)
         http = fr24.http
-        return await playback(http.client, PlaybackParams(flight_id=flight_id), http.json_headers, http.auth)
+        response = await playback(http.client, PlaybackParams(flight_id=flight_id), http.json_headers, http.auth)
+        return response, http.grpc_headers
+
+
+async def _fetch_surroundings(moment, edges, headers):
+    from fr24 import FR24, BoundingBox
+    from fr24.grpc import LiveFeedPlaybackParams, live_feed_playback
+    from fr24.proto import parse_data
+    from fr24.proto.v1_pb2 import Icon, PlaybackResponse
+    from fr24.static import fetch_airports
+    south, north, west, east = edges
+    traffic, airports = [], []
+    async with FR24() as fr24:
+        client = fr24.http.client
+        # a view across the date line is two boxes
+        for w, e in ([(west, east)] if west < east else [(west, 180), (-180, east)]):
+            try:
+                box = BoundingBox(south=south, north=north, west=w, east=e)
+                response = await live_feed_playback(
+                    client, LiveFeedPlaybackParams(bounding_box=box, timestamp=int(moment), hfreq=0), headers)
+                found = parse_data(response.content, PlaybackResponse).unwrap().live_feed_response.flights_list
+                traffic += [{"id": f"{p.flightid:x}", "lat": p.lat, "lon": p.lon, "heading": p.track,
+                             "icon": Icon.Name(p.icon) if p.icon in Icon.values() else "A320"}
+                            for p in found if not p.on_ground]
+            except Exception as e:  # FR24 only keeps this for a while, and the card works without it
+                print(f"Nearby planes not available: {type(e).__name__}")
+        try:
+            airports = (await fetch_airports(client))["rows"]
+        except Exception as e:
+            print(f"Airports not available: {type(e).__name__}")
+    print(f"Nearby planes: {len(traffic)}, airports: {len(airports)}")
+    return traffic, airports
 
 
 def fetch_flight(flight_id):
     flight_id = flight_id.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{6,9}", flight_id):
         raise UserError("That doesn't look like a flight ID. It should look like 4333002e.")
-    response = asyncio.run(_fetch(flight_id))
+    response, headers = asyncio.run(_fetch(flight_id))
     if response.status_code != 200:
         raise UserError(f"FR24 couldn't give me that flight (code {response.status_code}).")
     data = ((response.json().get("result") or {}).get("response") or {}).get("data") or {}
@@ -56,6 +87,7 @@ def fetch_flight(flight_id):
     if not flight.get("track"):
         raise UserError("FR24 has no recording for that flight. The ID may be wrong or too old.")
     flight["track"].sort(key=lambda p: p["timestamp"])
+    flight["grpc_headers"] = headers  # keeps the login for the nearby planes, so there's only one per card
     return flight
 
 
@@ -227,7 +259,9 @@ def make_card(flight, when, path):
     position, details = card_inputs(flight, moment)
     photo, credit = card.fetch_photo(details)
     top10 = top10_at(position.id, moment)
-    map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code)
+    edges = flight_map.view_edges(*flight_map.position_at(flight["track"], moment)[:2], margin=300)
+    traffic, airports = asyncio.run(_fetch_surroundings(moment, edges, flight["grpc_headers"]))
+    map_picture = flight_map.draw_map(flight["track"], moment, position.aircraft_code, position.id, traffic, airports)
     card.render_card(position, details, photo, credit, top10, moment, map_picture).save(path)
     return moment, top10
 

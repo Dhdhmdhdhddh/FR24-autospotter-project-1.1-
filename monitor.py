@@ -42,6 +42,7 @@ TYPES_PER_QUERY   = 10   # types asked for in one lookup
 QUERY_DELAY       = 3    # seconds between lookups
 RATE_LIMIT_WAIT   = 60   # seconds to wait after a 429
 PHOTO_DELAY       = 0.3  # seconds between FR24 photo lookups
+PHOTO_CONTACT     = os.environ.get("PHOTO_CONTACT", "").strip()  # Planespotters wants this; without it they aren't asked
 PHOTO_CACHE_DAYS  = 7    # then look again, in case FR24 picked a new photo
 RATE_LIMIT_WAITS  = 2    # waits allowed per scan before giving up
 
@@ -419,22 +420,31 @@ def get_airline_name(icao):
     return AIRLINE_NAMES.get(icao, icao if icao else "N/A")
 
 
-def get_planespotters_image(reg):
-    if not reg or reg == "N/A":
+def get_planespotters_photo(reg):
+    """Their rules: say who is asking with a contact address, name the photographer and link to the photo's page."""
+    if not reg or reg == "N/A" or not PHOTO_CONTACT:
         return None
     try:
-        url = f"https://api.planespotters.net/pub/photos/reg/{reg}"
-        r = requests.get(url, timeout=5, headers={"User-Agent": "FR24Monitor/1.0"})
+        r = requests.get(f"https://api.planespotters.net/pub/photos/reg/{reg}", timeout=5,
+                         headers={"User-Agent": f"FR24Monitor/1.0 (+{PHOTO_CONTACT})"})
         if r.status_code != 200:
-            log.warning(f"Planespotters answered {r.status_code} for {reg}")
-        if r.status_code == 200:
-            photos = r.json().get("photos", [])
-            if photos:
-                src = photos[0].get("thumbnail_large", {}).get("src")
-                return src or photos[0].get("thumbnail", {}).get("src")
-    except Exception:
-        pass
+            log.warning(f"Planespotters answered {r.status_code} for {reg}: {r.text[:200]}")
+            return None
+        for photo in r.json().get("photos", []):
+            src = (photo.get("thumbnail_large") or photo.get("thumbnail") or {}).get("src")
+            if src and photo.get("photographer") and photo.get("link"):  # never a photo without its credit
+                return {"url": src, "credit": photo["photographer"], "link": photo["link"], "site": "Planespotters.net"}
+    except Exception as e:
+        log.warning(f"Planespotters lookup for {reg} failed: {type(e).__name__}")
     return None
+
+
+def photo_credit(photo):
+    """'© Name / Site', linking to the photo's own page. FR24's photos are from JetPhotos."""
+    text = f"© {photo['credit']} / {photo.get('site') or 'JetPhotos'}"
+    for character in "\\[]*_`":
+        text = text.replace(character, "\\" + character)
+    return f"[{text}]({photo['link']})" if photo.get("link") else text
 
 
 def cached_photo(entry):
@@ -460,6 +470,7 @@ async def fetch_fr24_photos(flights):
                 photos[flight.registration] = {
                     "url":     images[0].medium if images else None,
                     "credit":  images[0].copyright if images else None,
+                    "link":    images[0].url if images else None,
                     "checked": datetime.now(timezone.utc).isoformat(),
                 }
             except Exception as e:
@@ -484,9 +495,9 @@ def prefetch_images(flights, seen_aircraft):
     from_fr24 = sum(bool(p and p["url"]) for p in photos.values())
     missing   = [reg for reg, p in photos.items() if not (p and p["url"])]
     with ThreadPoolExecutor(max_workers=5) as executor:
-        for reg, url in zip(missing, executor.map(get_planespotters_image, missing)):
-            if url:
-                photos[reg] = {"url": url, "credit": None}
+        for reg, photo in zip(missing, executor.map(get_planespotters_photo, missing)):
+            if photo:
+                photos[reg] = photo
     found = sum(bool(p and p["url"]) for p in photos.values())
     log.info(f"Photos: {found}/{len(photos)} planes, {from_fr24} from FR24 ({len(to_ask)} looked up)")
     return photos
@@ -647,7 +658,7 @@ def build_embed(flight, reason, image_cache=None, seen_aircraft=None):
     if photo.get("url"):
         embed["image"] = {"url": photo["url"]}
         if photo.get("credit"):
-            embed["footer"]["text"] += f" • Photo © {photo['credit']}"
+            embed["fields"].append({"name": "Photo", "value": photo_credit(photo), "inline": False})
 
     return embed
 

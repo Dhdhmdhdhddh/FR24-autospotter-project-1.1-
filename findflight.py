@@ -16,7 +16,7 @@ MOST = 10      # flights to list
 OLDEST = (0x28a95e1, 1389834432)   # (ID, first signal) of the oldest recording we know, 2014-01-16
 RECENT = (0x4334312d, 1798762860)  # one from 2027-01-01, to measure between
 HUNT_SECONDS = 8 * 60
-EARLY = 15 * 60  # airliners usually get their ID about this long before takeoff
+EARLY = 7 * 60  # most airliners get their ID between 15 minutes before takeoff and takeoff itself
 SLACK = 20 * 60  # seconds around takeoff and landing that still count for an exact time
 
 

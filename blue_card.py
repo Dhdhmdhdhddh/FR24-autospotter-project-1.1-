@@ -26,7 +26,7 @@ KNOWN = {"2d81a27": {
     "ahead": False,  # no line ahead of the plane
     "model": "Boeing 777-2H6ER",
     "scheduled": {"departure": 1394210100, "arrival": 1394231400},
-    "estimated": {"arrival": 1394212800},  # 01:20 makes no sense, but it's what FR24 showed
+    "estimated": {"arrival": 1394212800},  # 01:20 makes no sense, but it's what FR24 showed; no countdown to it
     # the recording lacks these, so: (latitude, vertical speed, radar)
     "readings": [
         (2.93, 3072, "F-WMSA2"), (3.00, 3072, "F-WMSA2"), (3.08, 512, "F-WMSA2"), (3.16, 2560, "F-WMSA2"),
@@ -212,12 +212,13 @@ def draw_route(out, details, moment):
             g.line([(left, y), (min(stop, right), y)], fill=blue)
     face = font(23, True)
     real_start, arrival = real.get("departure"), due.get("arrival")
+    countdown = details["time"].get("countdown", True)
 
     def span(seconds):
         return f"{int(seconds) // 3600:02}:{int(seconds) % 3600 // 60:02}"
     if flown is not None:
         shadow_text(out, (1831, 829), f"{flown * 1.852:.0f} km" + (f" ({span(moment - real_start)} ago)" if real_start else ""), face)
-        shadow_text(out, (2508, 829), f"{to_go * 1.852:.0f} km" + (f" (in {span(arrival - moment)})" if arrival else ""), face, "rs")
+        shadow_text(out, (2508, 829), f"{to_go * 1.852:.0f} km" + (f" (in {span(arrival - moment)})" if countdown and arrival and arrival > moment else ""), face, "rs")
 
 
 def draw_table(out, flight, details, climb, radar):
@@ -336,7 +337,7 @@ def make(position, details, point, track, moment, surroundings, only_card=False)
         src, photographer, site = known["photo"]
         images = [{"src": src, "copyright": photographer}]
         details["aircraft"]["model"] = {**details["aircraft"]["model"], "text": known["model"]}
-        details["time"].update(scheduled=known["scheduled"], estimated=known["estimated"])
+        details["time"].update(scheduled=known["scheduled"], estimated=known["estimated"], countdown=False)
         nearest = min(known["readings"], key=lambda reading: abs(reading[0] - point["latitude"]))
         if abs(nearest[0] - point["latitude"]) < 0.1 or point["latitude"] > 5.6:  # nothing changed anymore after that
             _, climb, radar = nearest

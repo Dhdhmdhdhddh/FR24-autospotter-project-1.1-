@@ -141,6 +141,8 @@ export default {
     if (interaction.type !== 2 || !COMMANDS.has(interaction.data.name)) return whisper("I don't know that command.");
 
     const options = Object.fromEntries((interaction.data.options ?? []).map((o) => [o.name, String(o.value).trim()]));
+    // only Cloudflare's private log sees this, to find out what went wrong with a command
+    console.log("Command:", `/${interaction.data.name}`, Object.entries(options).map(([name, value]) => `${name}:${value}`).join(" "));
     const command = COMMANDS.get(interaction.data.name);
     if (command.run === "findflight") { // the date and time travel together, GitHub checks them
       if (options.time && !options.date) return whisper("Add the date too, like `08-25-2026`.");

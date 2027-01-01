@@ -4,7 +4,7 @@ name: FR24 Card Test
 on:
   push:
     branches: [test]
-    paths: [card.py, replay.py, flight_map.py, fr24_wordmark.png, fr24_logo.png, tablet_icons.png, 'notification_icons/**', .github/workflows/card_test.yml]
+    paths: [card.py, replay.py, flight_map.py, fr24_wordmark.png, fr24_logo.png, google_logo.png, tablet_icons.png, 'notification_icons/**', .github/workflows/card_test.yml]
 
 permissions:
   contents: read
@@ -24,11 +24,9 @@ jobs:
           sudo apt-get install -y -qq fonts-roboto fonts-liberation iso-flags-svg librsvg2-bin
           pip install requests FlightRadarAPI==1.7.1 Pillow "fr24[httpx]==0.4.2"
       - name: Make a card
-        env:  # only used for the serial number and age, which FR24 keeps for members
-          FR24_USERNAME: ${{ secrets.FR24_USERNAME }}
+        env:  # no FR24 login here: too many logins in a row get refused
           GOOGLE_MAPS_KEY: ${{ secrets.GOOGLE_MAPS_KEY }}
-          FR24_PASSWORD: ${{ secrets.FR24_PASSWORD }}
-        run: python replay.py card 43334e1e 20:12  # a landed KC-135 with a known serial number and age
+        run: python replay.py card 43334e1e 20:12  # a landed KC-135
       - uses: actions/upload-artifact@v4
         with:
           name: card

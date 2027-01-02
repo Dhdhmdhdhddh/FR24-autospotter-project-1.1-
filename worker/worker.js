@@ -50,11 +50,10 @@ function readAsk(name) {
   return { branch: match[1], id: match[2], guess, takeoff, landing };
 }
 
-// '999999998' or '#50,000,000' -> that flight's ID. IDs are flight numbers written with 0-9 and a-f. Nine digits or
-// more can't be an ID yet, shorter ones can, so those need the #.
-function readId(text) {
-  const digits = text.replace(/[#,\s]/g, "");
-  return /^\d{1,10}$/.test(digits) && (text.startsWith("#") || digits.length > 8) ? Number(digits).toString(16) : text;
+// '999999998' or '50,000,000' -> that flight's ID, or null. IDs are flight numbers written with 0-9 and a-f.
+function readNumber(text) {
+  const digits = text.replace(/[#,.\s]/g, "");
+  return /^\d{7,10}$/.test(digits) ? Number(digits).toString(16) : null;
 }
 
 // The form that asks which moment the card should show
@@ -176,9 +175,18 @@ export default {
       return answer({ type: 5 });
     }
     const custom = command.run === "customcard";
-    if (options.id) options.id = readId(options.id);
-    if (!(custom && !options.id) && !/^[0-9a-f]{6,9}$/i.test(options.id ?? "")) { // a custom card can do without
-      return whisper("That doesn't look like a flight ID. It should look like `4333002e`, or be a number like `999999998`.");
+    if (options.number) {
+      if (options.id) return whisper("Fill in `id` or `number`, not both.");
+      options.id = readNumber(options.number);
+      if (!options.id) return whisper("Write the number like `999999998`.");
+      delete options.number;
+    } else if (!options.id && !custom) return whisper("Fill in `id` or `number`, so I know which flight you mean.");
+    if (/^(#.*|\d{9,})$/.test((options.id ?? "").replace(/[,\s]/g, ""))) { // real IDs aren't this long yet
+      if (!custom) return whisper("That looks like a number. Put it in the `number` box.");
+      options.id = readNumber(options.id) ?? "?"; // its 25 boxes are all Discord allows, so there both share one
+    }
+    if (options.id && !/^[0-9a-f]{6,9}$/i.test(options.id)) {
+      return whisper("That doesn't look like a flight ID. It should look like `4333002e`.");
     }
     if (options.time && !/^(\d{4}-\d\d-\d\d[ T])?\d{1,2}:\d\d$/.test(options.time)) {
       return whisper("Write the time like `07:30`, or `2026-12-31 07:30` with the date. It's in UTC.");

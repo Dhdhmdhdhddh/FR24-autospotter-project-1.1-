@@ -1,6 +1,8 @@
 // The Discord command listener (Cloudflare Worker "fr24-autospotter").
 // It answers Discord right away, then wakes up GitHub, which does the real work and posts the result.
-// Needs one secret, GITHUB_TOKEN: a fine-grained token for this repository with "Actions: read and write".
+// Needs two secrets:
+// GITHUB_TOKEN: a fine-grained token for this repository with "Actions: read and write".
+// OWNER_ID: the Discord user ID of the only person who may use the bot. Without it nobody can.
 
 const PUBLIC_KEY = "84b7ff746b10c12d0cab1483f937825c317e67b2fd3f99eb2ec183c53be9268a"; // the bot's, not a secret
 const REPO = "Dhdhmdhdhddh/FR24-autospotter-project-1.1-";
@@ -9,11 +11,13 @@ const COMMANDS = new Map([
   ["idcheck", { run: "idcheck", branch: "main" }],
   ["cardmake", { run: "cardmake", branch: "main" }],
   ["findflight", { run: "findflight", branch: "main" }],
+  ["flightvideo", { run: "flightvideo", branch: "main" }],
   ["testidcheck", { run: "idcheck", branch: "test" }],
   ["customcardmake", { run: "customcard", branch: "main" }],
   ["testcardmake", { run: "cardmake", branch: "test" }],
   ["testcustomcardmake", { run: "customcard", branch: "test" }],
   ["testfindflight", { run: "findflight", branch: "test" }],
+  ["testflightvideo", { run: "flightvideo", branch: "test" }],
 ]);
 
 const hexToBytes = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
@@ -47,11 +51,10 @@ function readAsk(name) {
   return { branch: match[1], id: match[2], guess, takeoff, landing };
 }
 
-// '999999998' or '#50,000,000' -> that flight's ID. IDs are flight numbers written with 0-9 and a-f. Nine digits or
-// more can't be an ID yet, shorter ones can, so those need the #.
-function readId(text) {
-  const digits = text.replace(/[#,\s]/g, "");
-  return /^\d{1,10}$/.test(digits) && (text.startsWith("#") || digits.length > 8) ? Number(digits).toString(16) : text;
+// '999999998' or '50,000,000' -> that flight's ID, or null. IDs are flight numbers written with 0-9 and a-f.
+function readNumber(text) {
+  const digits = text.replace(/[#,.\s]/g, "");
+  return /^\d{7,10}$/.test(digits) ? Number(digits).toString(16) : null;
 }
 
 // The form that asks which moment the card should show
@@ -137,6 +140,8 @@ export default {
     }
     const interaction = JSON.parse(body);
     if (interaction.type === 1) return answer({ type: 1 }); // Discord checking that we're here
+    const person = (interaction.member?.user ?? interaction.user)?.id; // the ID, because a username can change hands
+    if (!env.OWNER_ID || person !== env.OWNER_ID) return whisper("Sorry, only the owner of this bot can use it.");
     if (interaction.type === 3) {
       const running = /^cancel:(\d{6,15})$/.exec(interaction.data.custom_id ?? "");
       if (running) return cancel(running[1], env);
@@ -171,12 +176,29 @@ export default {
       return answer({ type: 5 });
     }
     const custom = command.run === "customcard";
-    if (options.id) options.id = readId(options.id);
-    if (!(custom && !options.id) && !/^[0-9a-f]{6,9}$/i.test(options.id ?? "")) { // a custom card can do without
-      return whisper("That doesn't look like a flight ID. It should look like `4333002e`, or be a number like `999999998`.");
+    if (options.number) {
+      if (options.id) return whisper("Fill in `id` or `number`, not both.");
+      options.id = readNumber(options.number);
+      if (!options.id) return whisper("Write the number like `999999998`.");
+      delete options.number;
+    } else if (!options.id && !custom) return whisper("Fill in `id` or `number`, so I know which flight you mean.");
+    if (/^(#.*|\d{9,})$/.test((options.id ?? "").replace(/[,\s]/g, ""))) { // real IDs aren't this long yet
+      if (!custom) return whisper("That looks like a number. Put it in the `number` box.");
+      options.id = readNumber(options.id) ?? "?"; // its 25 boxes are all Discord allows, so there both share one
+    }
+    if (options.id && !/^[0-9a-f]{6,9}$/i.test(options.id)) {
+      return whisper("That doesn't look like a flight ID. It should look like `4333002e`.");
     }
     if (options.time && !/^(\d{4}-\d\d-\d\d[ T])?\d{1,2}:\d\d$/.test(options.time)) {
       return whisper("Write the time like `07:30`, or `2026-12-31 07:30` with the date. It's in UTC.");
+    }
+    if (command.run === "flightvideo") {
+      for (const name of ["from", "to"]) {
+        if (options[name] && !isTime(options[name])) {
+          return whisper(`Write \`${name}\` like \`07:30\`, or \`2026-12-31 07:30\` with the date. It's in UTC.`);
+        }
+      }
+      options.boxes = JSON.stringify({ from: options.from, to: options.to });
     }
     if (options.photo) { // the option is only a number, the picture itself is listed separately
       const file = interaction.data.resolved?.attachments?.[options.photo];

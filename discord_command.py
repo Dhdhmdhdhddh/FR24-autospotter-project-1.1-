@@ -34,9 +34,9 @@ def reply(target, text, image=None, buttons=()):
         raise SystemExit
     payload = {"content": text, "allowed_mentions": {"parse": []}, "components": button_rows(list(buttons))}
     files = {"payload_json": (None, json.dumps(payload), "application/json")}
-    if image:
-        files["files[0]"] = ("card.png", open(image, "rb"), "image/png")
-    r = requests.patch(address, files=files, timeout=30)
+    if image:  # or a video
+        files["files[0]"] = (image, open(image, "rb"), "video/mp4" if image.endswith(".mp4") else "image/png")
+    r = requests.patch(address, files=files, timeout=120)
     if not r.ok:  # don't raise: the error text would contain the address we reply to
         raise SystemExit(f"Discord refused the reply: {r.status_code}")
 
@@ -80,7 +80,14 @@ def run(command, flight_id, when, say=print, view=None, photo=None, credit=None,
         replay.make_card(flight, moment, "card.png", top10, view == "card", own_photo, (boxes or {}).get("look"), battery)
         based = f", based on `{flight_id.lower()}`" if flight_id else ""
         return f"Custom card{based}, {replay.clock(moment, True)} UTC", "card.png", []
-    flight = replay.fetch_flight(flight_id, login=command == "cardmake")
+    flight = replay.fetch_flight(flight_id, login=command in ("cardmake", "flightvideo"))
+    if command == "flightvideo":
+        import flight_video  # only here, because it needs more than the other commands
+        part = [replay.pick_moment(flight, (boxes or {}).get(name)) if (boxes or {}).get(name) else None for name in ("from", "to")]
+        say("Making the video… that takes about 5 minutes, longer for long flights.")
+        start, end, seconds = flight_video.make_video(flight, "video.mp4", *part)
+        return (f"`{flight_id.lower()}` from {replay.clock(start, True)} to {replay.clock(end)} UTC in {seconds:.0f} seconds",
+                "video.mp4", [])
     if command == "idcheck":
         takeoff, landing = replay.flight_span(flight)
         button = ask_button(flight_id.lower(), (takeoff + landing) / 2 if landing else 0, takeoff, landing or 0)

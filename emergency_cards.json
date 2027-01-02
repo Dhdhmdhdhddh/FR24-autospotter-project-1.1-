@@ -1,9 +1,9 @@
 {
  "4335ba05": {
-  "card": false,
+  "card": true,
   "name": "QTR813",
   "since": 1798868384,
-  "top10": false
+  "top10": true
  },
  "43364452": {
   "card": true,

@@ -24,10 +24,10 @@
   "top10": true
  },
  "43368ff5": {
-  "card": false,
+  "card": true,
   "name": "QTR152",
   "since": 1798866940,
-  "top10": false
+  "top10": true
  },
  "433693bd": {
   "card": false,

@@ -22,5 +22,17 @@
   "name": "MFX3020",
   "since": 1798856677,
   "top10": true
+ },
+ "43368ff5": {
+  "card": false,
+  "name": "QTR152",
+  "since": 1798866940,
+  "top10": false
+ },
+ "433693bd": {
+  "card": false,
+  "name": "QTR80V",
+  "since": 1798866940,
+  "top10": false
  }
 }

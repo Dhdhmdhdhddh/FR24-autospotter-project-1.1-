@@ -27,7 +27,7 @@ import replay
 
 FPS = 30
 SIZE = (1280, 800)
-CARD_EVERY = 6  # frames between two looks of the card, numbers that change faster can't be read
+CARD_EVERY = 6  # the card gets redrawn after this many frames, and each time the clock goes on a minute
 LOW = 10000  # feet: below this, time runs slower, because that's where things happen
 SLOWER = 3
 SPEED = 200  # seconds of flight in one second of video, for short parts. Longer ones have to go faster
@@ -283,7 +283,7 @@ def draw_part(job):
                               "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "8", str(out)],
                              stdin=subprocess.PIPE)
     black, white = (Image.new("RGB", (fm.WIDTH, fm.HEIGHT), c) for c in ("black", "white"))
-    screen = None
+    screen = minute = None
     for n in range(first, last):
         t = times[n]
         ground.fly_to(t)
@@ -304,7 +304,8 @@ def draw_part(job):
         view.paste(stamp, (fm.PLANE_X - 42, fm.PLANE_Y - 42), stamp)
         if credits:
             fm.add_credit(view, credits[max(bisect_right([c[0] for c in credits], t) - 1, 0)][1])
-        if screen is None or n % CARD_EVERY == 0:
+        if n % CARD_EVERY == 0 or t // 60 != minute:  # the first frame of each part too
+            minute = t // 60
             position, details = replay.card_inputs(flight, t)
             position.altitude = round(feet / 25) * 25
             eta = details["time"]["estimated"]["arrival"]

@@ -1,6 +1,8 @@
 // The Discord command listener (Cloudflare Worker "fr24-autospotter").
 // It answers Discord right away, then wakes up GitHub, which does the real work and posts the result.
-// Needs one secret, GITHUB_TOKEN: a fine-grained token for this repository with "Actions: read and write".
+// Needs two secrets:
+// GITHUB_TOKEN: a fine-grained token for this repository with "Actions: read and write".
+// OWNER_ID: the Discord user ID of the only person who may use the bot. Without it nobody can.
 
 const PUBLIC_KEY = "84b7ff746b10c12d0cab1483f937825c317e67b2fd3f99eb2ec183c53be9268a"; // the bot's, not a secret
 const REPO = "Dhdhmdhdhddh/FR24-autospotter-project-1.1-";
@@ -138,6 +140,8 @@ export default {
     }
     const interaction = JSON.parse(body);
     if (interaction.type === 1) return answer({ type: 1 }); // Discord checking that we're here
+    const person = (interaction.member?.user ?? interaction.user)?.id; // the ID, because a username can change hands
+    if (!env.OWNER_ID || person !== env.OWNER_ID) return whisper("Sorry, only the owner of this bot can use it.");
     if (interaction.type === 3) {
       const running = /^cancel:(\d{6,15})$/.exec(interaction.data.custom_id ?? "");
       if (running) return cancel(running[1], env);

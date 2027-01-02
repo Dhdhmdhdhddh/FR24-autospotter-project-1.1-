@@ -1,8 +1,8 @@
 {
  "43368056": {
-  "card": false,
+  "card": true,
   "name": "MFX3020",
   "since": 1798856677,
-  "top10": false
+  "top10": true
  }
 }

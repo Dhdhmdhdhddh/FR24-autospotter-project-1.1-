@@ -30,10 +30,10 @@
   "top10": true
  },
  "43369012": {
-  "card": false,
+  "card": true,
   "name": "QTR2Y",
   "since": 1798867464,
-  "top10": false
+  "top10": true
  },
  "433693bd": {
   "card": false,

@@ -11,6 +11,7 @@ const COMMANDS = new Map([
   ["idcheck", { run: "idcheck", branch: "main" }],
   ["cardmake", { run: "cardmake", branch: "main" }],
   ["findflight", { run: "findflight", branch: "main" }],
+  ["flightvideo", { run: "flightvideo", branch: "main" }],
   ["testidcheck", { run: "idcheck", branch: "test" }],
   ["customcardmake", { run: "customcard", branch: "main" }],
   ["testcardmake", { run: "cardmake", branch: "test" }],

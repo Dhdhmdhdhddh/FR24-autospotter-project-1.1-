@@ -230,6 +230,10 @@ def us_flag():
     return flag
 
 
+# colours that are off in the flag files, and what the app shows
+FLAG_FIXES = {"UZ": {"#94acd4": "#0099b5", "#00a900": "#1eb53a", "#b73000": "#ce1126"}}
+
+
 def flag_image(iso):
     """Flat flag like the app's, 26 high, or None if it isn't available."""
     if not iso:
@@ -238,7 +242,10 @@ def flag_image(iso):
         return us_flag()
     try:
         width = round(26 * FLAG_SHAPES.get(iso, 1.5))
-        png = subprocess.run(["rsvg-convert", "-w", str(width), "-h", "26", f"{FLAG_DIR}/{iso.lower()}.svg"],
+        drawing = Path(FLAG_DIR, f"{iso.lower()}.svg").read_text()
+        for wrong, right in FLAG_FIXES.get(iso, {}).items():
+            drawing = drawing.replace(wrong, right)
+        png = subprocess.run(["rsvg-convert", "-w", str(width), "-h", "26"], input=drawing.encode(),
                              capture_output=True, check=True, timeout=10).stdout
         flag = Image.open(io.BytesIO(png)).convert("RGBA")
         edge = Image.new("RGBA", flag.size)  # a thin line around it, so white flags don't vanish
@@ -428,14 +435,24 @@ def diverting_bar(airport):
     return bar.resize((W, 56), Image.LANCZOS)
 
 
+LEVEL = 250  # feet a minute: FR24 calls 128 level, and 512 a climb or a descent
+
+
+def stage_icon(vertical_speed):
+    """(picture, how far its corner is from the middle of the route's circle): climbing, level or coming down."""
+    if abs(vertical_speed or 0) < LEVEL:
+        return plane_icon(52, fill=YELLOW), 26
+    return Image.open(Path(__file__).with_name("takeoff_icon.png" if vertical_speed > 0 else "landing_icon.png")), 30
+
+
 def hours_minutes(seconds):
     hours, minutes = divmod(max(0, int(seconds)) // 60, 60)
     return f"{hours:02}:{minutes:02}"
 
 
 def schedule_block(times, number, moment):
-    """For flights with a timetable: scheduled and real times, how far along it is, and the 'More' bar."""
-    planned, real = times["scheduled"], (times.get("real") or {}).get("departure")
+    """Scheduled and real times, how far along it is, and the 'More' bar. Without a timetable the first row is left out."""
+    planned, real = times.get("scheduled") or {}, (times.get("real") or {}).get("departure")
     eta, (flown, to_go) = (times.get("estimated") or {}).get("arrival"), times.get("distances") or (None, None)
     block = Image.new("RGB", (W, 295), GREY)  # its top is at 619 on the card
     g = ImageDraw.Draw(block)
@@ -464,7 +481,7 @@ def schedule_block(times, number, moment):
     icon = Image.open(INFO_ICON).convert("RGBA")
     bar.paste(icon, (50, 2), icon)
     block.paste(bar, (0, 228))
-    return block
+    return block if planned.get("departure") and planned.get("arrival") else block.crop((0, 59, W, 295))
 
 
 def assemble(card, header, flight, has_photo, schedule=None, diverted_to=None):
@@ -740,12 +757,14 @@ def render_card(flight, details, photo=None, credit=None, top10=None, moment=Non
     if diverted_to:
         paste(diverting_arrow(), 250, 477)
     else:
-        paste(plane_icon(52, fill=YELLOW), 264, 491)
+        icon, half = stage_icon(flight.vertical_speed)
+        paste(icon, 290 - half, 517 - half)
 
     # times
     planned = times.get("scheduled") or {}
     schedule = schedule_block(times, number or title or "flight", moment or time.time()) \
-        if planned.get("departure") and planned.get("arrival") else None
+        if planned.get("departure") and planned.get("arrival") \
+        or number and (times.get("real") or {}).get("departure") and (times.get("estimated") or {}).get("arrival") else None
     draw_times(g, 621, ("ACTUAL", "ESTIMATED"), ((times.get("real") or {}).get("departure"),
                                                  (times.get("estimated") or {}).get("arrival")))
 

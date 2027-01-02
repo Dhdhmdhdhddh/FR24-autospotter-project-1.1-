@@ -253,7 +253,7 @@ async def _fetch_airlines():
 @functools.cache
 def airline_from_callsign(callsign):
     """'DLH419' -> Lufthansa. Older recordings leave the airline out."""
-    from monitor import get_airline_name
+    from airline_names import get_airline_name
     match = re.match(r"([A-Z]{3})\d", callsign or "")
     if not match:
         return None

@@ -34,5 +34,11 @@
   "name": "QTR80V",
   "since": 1798866940,
   "top10": false
+ },
+ "433698ab": {
+  "card": false,
+  "name": "QTR25B",
+  "since": 1798867284,
+  "top10": false
  }
 }

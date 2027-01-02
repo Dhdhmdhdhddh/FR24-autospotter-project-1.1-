@@ -21,6 +21,7 @@ from fr24.proto import parse_data
 from fr24.proto.v1_pb2 import FlightDetailsResponse
 
 from aircraft_names import get_aircraft_name
+from airline_names import get_airline_name
 from discord_utils import card_button, send_discord
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -123,24 +124,6 @@ EXCLUDED_COMBOS = [
     {"type": "MD11", "airline": "WGN"},
     {"type": "B733", "airline": "EXS"},
 ]
-
-# ─────────────────────────────────────────────────────────────
-# LOOKUP TABLES
-# ─────────────────────────────────────────────────────────────
-
-AIRLINE_NAMES = {
-    "IGY": "NASA", "DAL": "Delta Air Lines", "AAL": "American Airlines",
-    "UAL": "United Airlines", "SWA": "Southwest Airlines", "BAW": "British Airways",
-    "DLH": "Lufthansa", "AFR": "Air France", "KLM": "KLM Royal Dutch Airlines",
-    "QFA": "Qantas", "SIA": "Singapore Airlines", "UAE": "Emirates",
-    "ETH": "Ethiopian Airlines", "MSR": "EgyptAir", "THY": "Turkish Airlines",
-    "FDX": "FedEx Express", "UPS": "UPS Airlines", "WGN": "Western Global Airlines",
-    "HAL": "Hawaiian Airlines", "ASA": "Alaska Airlines",
-    "UTY": "Alliance Airlines", "QLK": "QantasLink", "EXS": "Jet2",
-    "AVJ": "Avia Traffic Company", "UTA": "UTair", "AFG": "Ariana Afghan Airlines",
-    "SJY": "Sriwijaya Air", "TGN": "Trigana Air", "AZG": "Silk Way Airlines",
-    "KMF": "Kam Air", "SWT": "Swiftair", "DHL": "DHL",
-}
 
 # ─────────────────────────────────────────────────────────────
 # PERSISTENT STORAGE
@@ -413,11 +396,6 @@ def matches_watchlist(flight):
 
 def fmt(v):
     return str(v) if v not in [None, "", "None", "N/A"] else "N/A"
-
-
-def get_airline_name(icao):
-    icao = (icao or "").upper()
-    return AIRLINE_NAMES.get(icao, icao if icao else "N/A")
 
 
 def get_planespotters_photo(reg):

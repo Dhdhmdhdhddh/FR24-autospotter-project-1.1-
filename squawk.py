@@ -19,6 +19,7 @@ from fr24.grpc import LiveFeedParams, live_feed
 from fr24.proto import parse_data
 from fr24.proto.v1_pb2 import LiveFeedResponse
 
+from airline_names import get_airline_name
 from discord_utils import card_button, send_discord
 from top10 import fetch_top_flights
 
@@ -235,7 +236,7 @@ def build_squawk_embed(flight):
             {"name": "Registration", "value": reg,                 "inline": True},
             {"name": "Type",         "value": ftype,               "inline": True},
             {"name": "Callsign",     "value": callsign,            "inline": True},
-            {"name": "Airline",      "value": airline,             "inline": True},
+            {"name": "Airline",      "value": f"{get_airline_name(airline)}\n`{airline}`", "inline": True},
             {"name": "Route",        "value": f"{origin} → {dest}","inline": True},
             {"name": "Altitude",     "value": alt_str,             "inline": True},
             {"name": "Speed",        "value": spd_str,             "inline": True},

@@ -54,7 +54,7 @@
   "top10": true
  },
  "4338b554": {
-  "card": false,
+  "card": true,
   "name": "000004",
   "since": 1798908139,
   "top10": false

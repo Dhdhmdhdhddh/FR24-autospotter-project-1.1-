@@ -29,6 +29,12 @@
   "since": 1798866940,
   "top10": true
  },
+ "43369012": {
+  "card": false,
+  "name": "QTR2Y",
+  "since": 1798867464,
+  "top10": false
+ },
  "433693bd": {
   "card": false,
   "name": "QTR80V",
@@ -36,9 +42,9 @@
   "top10": false
  },
  "433698ab": {
-  "card": false,
+  "card": true,
   "name": "QTR25B",
   "since": 1798867284,
-  "top10": false
+  "top10": true
  }
 }

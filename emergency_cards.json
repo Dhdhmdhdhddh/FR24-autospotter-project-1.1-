@@ -1,9 +1,9 @@
 {
  "43364452": {
-  "card": false,
+  "card": true,
   "name": "ETD104A",
   "since": 1798858479,
-  "top10": false
+  "top10": true
  },
  "433648c2": {
   "card": true,

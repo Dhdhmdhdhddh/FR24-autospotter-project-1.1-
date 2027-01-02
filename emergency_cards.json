@@ -6,10 +6,10 @@
   "top10": true
  },
  "43364878": {
-  "card": false,
+  "card": true,
   "name": "ETD88C",
   "since": 1798858830,
-  "top10": false
+  "top10": true
  },
  "433648c2": {
   "card": true,
